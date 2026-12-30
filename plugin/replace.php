@@ -39,6 +39,12 @@ function replace_path($area,$name,$roots){
     check(!file_exists($dir) || is_file($dir),'Content path is not a regular file.');
     return $dir;
 }
+function replace_same_text($a,$b){
+    foreach([$a,$b] as $text){
+        if(str_contains($text,"\0") || !preg_match('//u',$text) || preg_match('/\r(?!\n)/',$text))return false;
+    }
+    return str_replace("\r\n","\n",$a)===str_replace("\r\n","\n",$b);
+}
 function replace_hash($path){
     if(!file_exists($path))return null;
     $hash=hash_file('sha256',$path);
@@ -73,13 +79,25 @@ final class ReplaceFiles {
             $remaining-=strlen($bytes);
         }
         $new=hash_final($hash);
-        if($new===$old){
+        // Git may have checked out the same managed MU source with LF on Linux.
+        // Compare only bounded text. Never rewrite permissions or skip a real code change.
+        $same=false;
+        if($new!==$old && $old!==null && $area==='mu' && $size>0 && $size<=4194304
+            && preg_match('/\.(php|css|js|html|twig|scss|txt|json)$/i',$name)
+            && !is_writable(dirname($path)) && filesize($path)<=4194304){
+            check(fseek($this->stream,$offset)===0,'Cannot read staged source.');
+            $source=stream_get_contents($this->stream,$size);
+            $target=file_get_contents($path,false,null,0,4194305);
+            $same=is_string($source) && strlen($source)===$size && is_string($target)
+                && hash('sha256',$target)===$old && replace_same_text($source,$target);
+        }
+        if($new===$old || $same){
             check(fseek($this->stream,$offset)===0,'Cannot rewind temporary storage.');
             return;
         }
         $parent=dirname($path);
         while(!file_exists($parent) && $parent!==dirname($parent))$parent=dirname($parent);
-        check(is_dir($parent) && is_writable($parent),'Update this managed file separately before restore: '.$area.'/'.$name);
+        check(is_dir($parent) && is_writable($parent),'Protected file differs. Deploy it through your code workflow before retrying restore. File '.$area.'/'.$name);
         $mode=$old===null?0644:(fileperms($path)&0777);
         $this->changes[]=compact('area','name','old','new','offset','size','mode');
     }

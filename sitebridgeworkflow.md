@@ -1,6 +1,6 @@
 # SiteBridge workflow and recovery guide
 
-**5.1.0 test build**. The stable tag remains v4.1.0. Open **Tools → Deployment Manager**. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.1.1 test build**. The stable tag remains v4.1.0. Open **Tools → Deployment Manager**. See [sitebridge.md](sitebridge.md) for evidence and limitations.
 
 ## Start here
 
@@ -14,10 +14,16 @@
 
 **These are separate operations.** A code pull does not replace orders, settings, customer accounts, media or content. Standard handles supported content independently. A site copy includes sensitive database records and executable plugins. Never use a site copy to update an existing live store.
 
+## Backup transfer status
+
+Save the private key first. Choose a new file in the save dialog. Keep this tab open until the progress panel reports success or your browser’s Downloads list confirms completion on browsers without streaming file access. During upload, the bar tracks acknowledged chunks. Wait through the final server restore and health checks even after upload reaches 100%. If interrupted, inspect recovery status before retrying.
+
+On replacement, protected MU text files up to 4 MiB with only Windows/Linux line ending differences stay unchanged. Deploy real source changes separately. Keep managed directories protected. Existing 5.0.2 and 5.1.0 backups remain compatible.
+
 ## Replace an existing staging site
 
 1. Keep staging private and stop outside writes. Take and verify an independent database and filesystem backup. Allow enough storage for the encrypted upload, staged files, old database and recovery records. Configure WP_ENVIRONMENT_TYPE as staging on the actual test host. Disable external object caching, real payments, emails, scheduled jobs and webhooks. Never relabel a live site.
-2. Install standalone 5.1.0 on the receiver. It accepts the original 5.0.2 .sbc format with its matching private key. WordPress version and database prefix must match. The source URL must differ. Existing paired sites are supported. Resolve pending deployments first.
+2. Install standalone 5.1.1 on the receiver. It accepts the original 5.0.2 .sbc format with its matching private key. WordPress version and database prefix must match. The source URL must differ. Existing paired sites are supported. Resolve pending deployments first.
 3. Open Site copy and choose Replace existing website. Verify the target, enter REPLACE and the full URL, select the backup and key, confirm isolation and submit. Keep this tab open. Sign back in with the source administrator. This replaces users, posts, settings, orders and other prefixed tables. It does not merge newer data. URLs are rewritten and destination configuration is retained. The matching incoming trust is retained. Reauthorize outbound connections separately.
 4. The plugin reads the archive into staged tables and private temporary storage. Incoming matching paths are replaced when different. Files absent from the archive stay on disk, so review stale plugins, uploads and MU files. Linked or conflicting read-only paths block replacement. It keeps the old tables outside the active prefix and a separate table of prior file bytes. Secure these as sensitive data.
 5. Check site health, accounts, content, assets and environment-specific integrations. To reverse, isolate writes again, open Site copy, expand Roll back website, enter the exact address and ROLL BACK and confirm. It switches back to the old users and database. Later transactions stop being live. Later file conflicts and schema changes may require host intervention. Retained tables are not automatically purged.

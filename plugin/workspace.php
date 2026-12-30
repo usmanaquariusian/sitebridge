@@ -60,7 +60,73 @@ function copy_page(){
     echo '<p><label>Save this private recovery key<br><input type="text" name="key" autocomplete="off" readonly value="'.esc_attr(bin2hex(random_bytes(32))).'" onclick="this.select()"></label></p>
     <p>Protect this file like a database backup. It includes users, orders and third-party settings. Keep the page open while it downloads.</p>
     <label><input required type="checkbox" name="confirm" value="1"> I saved the key. SiteBridge cannot recover a lost key.</label><br>';
+    echo '<div class="sb-transfer" hidden><progress max="100"></progress><strong role="status"></strong><p>Do not refresh, close this tab or start another transfer until the download finishes.</p></div>';
     submit('Download encrypted backup');
+    echo <<<'HTML'
+<style>
+.sb-transfer{padding:14px 16px;background:#f0f6fc;border-left:4px solid #2271b1;margin:16px 0;color:#1d2327}
+.sb-transfer progress{display:block;width:100%;height:14px;margin-bottom:8px;accent-color:#00736c}
+.sb-transfer p{margin:6px 0 0}
+</style>
+<script>
+(()=>{
+ const form=document.currentScript.previousElementSibling.previousElementSibling;
+ const panel=form.querySelector('.sb-transfer'), bar=panel.querySelector('progress'), status=panel.querySelector('strong');
+ const button=form.querySelector('button'), warning=panel.querySelector('p');
+ const guard=e=>{e.preventDefault();e.returnValue='';};
+ form.addEventListener('submit',async e=>{
+  if(button.disabled){e.preventDefault();return;}
+  panel.hidden=false;
+  warning.hidden=bar.hidden=false;
+  bar.removeAttribute('value');
+  status.textContent='Preparing encrypted backup…';
+  if(!window.showSaveFilePicker || !window.ReadableStream || !window.fetch){
+   status.textContent='Preparing and downloading your backup. Check browser Downloads for completion.';
+   return;
+  }
+  e.preventDefault();
+  const data=new FormData(form);
+  button.disabled=true;
+  let writer,complete=false;
+  try{
+   const name='sitebridge-'+new Date().toISOString().replace(/[-:]/g,'').replace('T','-').slice(0,15)+'.sbc';
+   const handle=await window.showSaveFilePicker({suggestedName:name});
+   window.addEventListener('beforeunload',guard);
+   const response=await fetch(form.action,{method:'POST',body:data,credentials:'same-origin',redirect:'error'});
+   const total=Number(response.headers.get('Content-Length'));
+   if(!response.ok || !response.body || !response.headers.get('Content-Type')?.startsWith('application/octet-stream') || !(total>28))
+    throw new Error('No valid backup returned. Check your session and server settings.');
+   writer=await handle.createWritable();
+   const reader=response.body.getReader();
+   let size=0,last=-1;
+   while(true){
+    const {done,value}=await reader.read();
+    if(done)break;
+    await writer.write(value);
+    size+=value.length;
+    const pct=Math.floor(100*size/total);
+    if(pct!==last){
+     last=bar.value=pct;
+     status.textContent='Downloading backup · '+pct+'% of '+Math.ceil(total/1048576)+' MB';
+    }
+   }
+   if(size!==total)throw new Error('Incomplete download. Please retry.');
+   await writer.close();
+   complete=true;
+   status.textContent='Backup saved. Keep the recovery key separate from the file.';
+  }catch(error){
+   if(writer)await writer.abort().catch(()=>{});
+   status.textContent=error.name==='AbortError'?'Download cancelled.':'Download failed. '+error.message;
+  }finally{
+   window.removeEventListener('beforeunload',guard);
+   warning.hidden=true;
+   bar.hidden=!complete;
+   button.disabled=false;
+  }
+ });
+})();
+</script>
+HTML;
     echo '</section>';
     $replacing=($_GET['restore']??'')==='replace';
     $backup=opt('replace_pending')?:opt('site_backup');
@@ -94,7 +160,7 @@ function copy_page(){
         <p><label>Private recovery key<br><input type="password" name="key" autocomplete="off" size="64" required pattern="[a-f0-9]{64}"></label></p>
         <p><label>Type '.esc_html(site()).' to replace this installation<br><input required name="address" type="text" autocomplete="off"></label></p>
         <label><input required type="checkbox" name="confirm" value="1"> I trust this backup and authorize replacing the destination users and data.</label><br>';
-        echo '<input type="hidden" name="upload" value=""><p class="sb-progress" role="status" aria-live="polite"></p>';
+        echo '<input type="hidden" name="upload" value=""><div class="sb-transfer" hidden><progress max="100"></progress><strong class="sb-progress" role="status"></strong><p>Do not refresh or close this tab until restoration and site checks finish.</p></div>';
         submit($replacing?'Replace existing website':'Restore this site');
         echo <<<'HTML'
 <script>
@@ -102,7 +168,11 @@ function copy_page(){
  const form=document.currentScript.previousElementSibling;
  if(!window.fetch || !window.FormData || !form || form.tagName!=='FORM')return;
  const status=form.querySelector('.sb-progress'), button=form.querySelector('button'), field=form.elements.backup;
+ const panel=status.parentElement, bar=panel.querySelector('progress'), warning=panel.querySelector('p');
+ const guard=e=>{e.preventDefault();e.returnValue='';};
  form.addEventListener('submit',async event=>{
+  panel.hidden=warning.hidden=bar.hidden=false;
+  window.addEventListener('beforeunload',guard);
   event.preventDefault();
   if(button.disabled)return;
   button.disabled=true;
@@ -121,7 +191,8 @@ function copy_page(){
     data.set('upload',id);
     data.set('offset',offset);
     data.set('total',file.size);
-    status.textContent='Uploading '+Math.floor(offset*100/file.size)+'%';
+    bar.value=Math.floor(offset*100/file.size);
+    status.textContent='Uploading backup · '+bar.value+'% of '+Math.ceil(file.size/1048576)+' MB';
     const response=await fetch(window.ajaxurl,{method:'POST',body:data,credentials:'same-origin'});
     const result=await response.json();
     if(!result.success)throw new Error(result.data||'Check the upload limit or sign in again.');
@@ -131,8 +202,10 @@ function copy_page(){
    form.elements.upload.value=id;
    field.disabled=true;
    status.textContent='Uploaded 100%. Restoring and checking your site…';
+   bar.removeAttribute('value');
+   window.removeEventListener('beforeunload',guard);
    HTMLFormElement.prototype.submit.call(form);
-  }catch(error){status.textContent='Upload stopped. '+error.message;button.disabled=false;field.disabled=false;}
+  }catch(error){window.removeEventListener('beforeunload',guard);warning.hidden=bar.hidden=true;status.textContent='Upload stopped. '+error.message;button.disabled=false;field.disabled=false;}
  });
 })();
 </script>

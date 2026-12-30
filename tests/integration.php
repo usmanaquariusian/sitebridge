@@ -46,6 +46,10 @@ function blocked5($cb,$message){
  try{$cb();}catch(Throwable $e){echo 'Rejected '.$e->getMessage()."\n";if(str_contains($e->getMessage(),$message))return;throw $e;}
  throw new Exception('Did not reject '.$message);
 }
+expect5(D\replace_same_text("<?php\r\n// example\n","<?php\n// example\n"),'mixed checkout line endings');
+expect5(!D\replace_same_text("x\r\n","y\n"),'managed code edit');
+expect5(!D\replace_same_text("x\0\r\n","x\0\n"),'binary difference');
+expect5(!D\replace_same_text("x\r\r\n","x\r\n"),'extra carriage return');
 if(in_array($mode,['source','target'])){
  wp_install('Demo','sbdemo','demo@example.test',false,'',bin2hex(random_bytes(22)));
  update_option('home',$url);update_option('siteurl',$url);
