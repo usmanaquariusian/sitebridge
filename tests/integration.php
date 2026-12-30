@@ -10,6 +10,8 @@ if(!is_dir($root))mkdir($root);
 define('WP_CONTENT_DIR',$root);
 define('ABSPATH',rtrim(str_replace('\\','/',$source),'/').'/');
 define('WP_ENVIRONMENT_TYPE','staging');
+define('SECURE_AUTH_KEY',hash('sha512','test-key'.$db));
+define('SECURE_AUTH_SALT',hash('sha512','test-salt'.$db));
 define('DB_NAME',$db);
 define('DB_USER',getenv('SB_TEST_USER'));
 define('DB_PASSWORD',getenv('SB_TEST_PASSWORD')?:'');
@@ -79,6 +81,55 @@ try{
    if(getenv('SB_TEST_VIEWS') && in_array($tab,['copy','overview','github']))file_put_contents(sys_get_temp_dir().'/sbd5-'.$tab.'.html',preg_replace('/[a-f0-9]{64}/','samplekey',$view));
   }
   echo "screens ok\n";
+ }elseif($mode==='populated'){
+  $wpdb->query("CREATE TABLE wp_dest_only (id int PRIMARY KEY) ENGINE=InnoDB");
+  $wpdb->query("INSERT INTO wp_dest_only VALUES(42)");
+  update_option('target_only','old target');
+  update_option('sbd_trust',['host'=>$url,'from'=>'https://local.test','key'=>str_repeat('1',64)]);
+  wp_insert_user(['user_login'=>'destination-test','user_pass'=>bin2hex(random_bytes(20))]);
+  $before=random_bytes(1080000);
+  file_put_contents($root.'/uploads/test.jpg',$before);
+  file_put_contents($root.'/uploads/existing.txt','preserved');
+  file_put_contents($style,'/* destination style */');
+  unlink(dirname($style).'/index.php');
+  $_GET=['tab'=>'copy','restore'=>'replace'];
+  ob_start();D\screen();$view=ob_get_clean();
+  expect5(str_contains($view,'name="phrase"') && str_contains($view,'Replace existing website'),'replacement form unavailable');
+  if(getenv('SB_TEST_VIEWS'))file_put_contents(sys_get_temp_dir().'/sbd5-replace.html',preg_replace('/[a-f0-9]{64}/','samplekey',$view));
+  $approve=['method'=>'replace','confirm'=>1,'isolated'=>1,'address'=>$url,'phrase'=>'REPLACE'];
+  blocked5(fn()=>D\replace_mode(array_merge($approve,['phrase'=>'wrong'])),'Confirm isolation');
+  blocked5(fn()=>D\replace_mode(array_merge($approve,['address'=>'https://unrelated.test'])),'Confirm isolation');
+  expect5(D\replace_mode($approve),'confirmation');
+  blocked5(fn()=>D\copy_import(fopen($path,'rb'),$key),'unpaired');
+  $restore=static fn()=>D\copy_import(fopen($path,'rb'),$key,true);
+  $calls=0;
+  $fail=function($v,$args,$url)use(&$calls){
+   if(str_contains($url,'sbd_check') && ++$calls===2)return ['response'=>['code'=>500],'body'=>'failed'];
+   return $v;
+  };
+  add_filter('pre_http_request',$fail,30,3);
+  blocked5($restore,'Public page check failed');
+  remove_filter('pre_http_request',$fail,30);
+  expect5(get_option('target_only')==='old target' && file_get_contents($root.'/uploads/test.jpg')===$before && !is_file(dirname($style).'/index.php') && !D\opt('replace_pending'),'rollback after failed check');
+  $bytes=file_get_contents($path);$id='';
+  for($i=0;$i<strlen($bytes);$i+=524288)$id=D\copy_part($id,$i,strlen($bytes),substr($bytes,$i,524288));
+  echo D\copy_restore($approve+['upload'=>$id,'key'=>$key])."\n";
+  expect5(get_option('home')===$url && !get_option('target_only') && get_option('example_nested') && D\opt('trust')['host']===$url,'target options');
+  expect5(!in_array('wp_dest_only',D\copy_tables()) && (int)$wpdb->get_var('SELECT COUNT(*) FROM wp_users')===1,'replaced tables and accounts');
+  expect5(file_get_contents($root.'/uploads/existing.txt')==='preserved' && filesize($root.'/uploads/test.jpg')===1300000,'existing upload replacement');
+  file_put_contents($root.'/uploads/orig.sha',hash('sha256',$before));
+  echo "populated site replacement verified\n";
+ }elseif($mode==='undo'){
+  $undo=['address'=>$url,'phrase'=>'ROLL BACK','ticket'=>D\digest(D\opt('site_backup')),'confirm'=>1];
+  blocked5(fn()=>D\operation(['do'=>'site_undo','phrase'=>'wrong']+$undo),'Confirm the current rollback point');
+  $edited=file_get_contents($style);
+  file_put_contents($style,'later edit');
+  blocked5(fn()=>D\operation(['do'=>'site_undo']+$undo),'newer file edit');
+  file_put_contents($style,$edited);
+  echo D\operation(['do'=>'site_undo']+$undo)."\n";
+  expect5(get_option('target_only')==='old target' && (int)$wpdb->get_var('SELECT id FROM wp_dest_only')===42 && (int)$wpdb->get_var('SELECT COUNT(*) FROM wp_users')===2,'rolled back users and database');
+  expect5(hash_file('sha256',$root.'/uploads/test.jpg')===file_get_contents($root.'/uploads/orig.sha') && !is_file(dirname($style).'/index.php') && file_get_contents($style)==='/* destination style */','restored files');
+  echo "populated site rollback verified\n";
  }elseif($mode==='restore'){
   $run=static fn()=>D\copy_import(fopen($path,'rb'),$key);
   blocked5(fn()=>D\copy_import(fopen($path,'rb'),str_repeat('0',64)),'Wrong backup key');

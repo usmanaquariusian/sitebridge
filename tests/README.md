@@ -10,4 +10,6 @@ Run only on a dedicated local test server. The CLI fixture installs two throwawa
 php tests/integration.php MODE RANDOM_BASE /absolute/path/to/wordpress /absolute/path/to/sitebridge
 ```
 
+For the existing-site test use a second fresh pair of disposable databases. Run source, target, populated and undo in that order. This covers versioned recovery, destination-only tables, overwritten files and failure rollback.
+
 4. Require a zero exit code for each invocation. Confirm the fixture rejects incorrect keys, interrupted uploads, occupied destinations, unapproved production pulls, unhealthy sites and changed files. Inspect the restored data and file rollback results. Remove only these throwaway databases and the matching temporary directories and .sbc file afterwards.

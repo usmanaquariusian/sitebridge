@@ -223,13 +223,15 @@ function copy_write_file($stream,$data,&$created){
     }finally{if($f)fclose($f);}
     check(is_file($path) && hash_file('sha256',$path)===hash_final($hash),'Existing file differs or could not be verified. Check '.$area.'/'.$name);
 }
-function copy_import($file,$key){
+function copy_import($file,$key,$replace=false){
     global $wpdb;
-    $old=copy_fresh();
+    $old=$replace?replace_ready():copy_fresh();
+    $batch=$replace?new ReplaceFiles():null;
+    $writing=false;$snapshot=false;$transaction=false;
     $s=new CopyStream($file,$key,false);
     [$type,$h]=$s->next();
-    check($type==='H' && $h['version']===VER && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use matching WordPress, SiteBridge and table prefix on a different site.');
-    check(!array_diff($old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
+    check($type==='H' && in_array($h['version']??'',[VER,'5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2 or 5.1.0 backup from a different URL with matching WordPress version and table prefix.');
+    check(!array_diff($replace?$wpdb->tables('all'):$old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
     $map=[$h['home']=>site(),$h['url']=>site_url(),$h['uploads']=>wp_get_upload_dir()['baseurl'],$h['path']=>wp_normalize_path(ABSPATH)];
     foreach($map as $from=>$to){
         check(strlen($from)>1,'Invalid source URL.');
@@ -248,6 +250,10 @@ function copy_import($file,$key){
         while(true){
             [$tag,$data]=$s->next();
             if($tag==='Z')break;
+            if($transaction && $tag!=='R'){
+                check($conn->commit(),'Cannot commit staged rows.');
+                $transaction=false;
+            }
             if($tag==='T'){
                 [$table,$schema]=$data;
                 check(!$files && ($h['tables'][count($new)]??null)===$table && str_starts_with($table,$wpdb->prefix) && preg_match('/^[A-Za-z0-9_]{1,64}$/D',$table),'Invalid table order.');
@@ -258,43 +264,61 @@ function copy_import($file,$key){
                 $stmt=$conn->prepare("INSERT INTO $tmp VALUES (".implode(',',array_fill(0,count($fields),'?')).')');
             }elseif($tag==='R'){
                 check($stmt && !$files && array_keys($data)===$fields,'Unexpected row.');
+                if(!$transaction){
+                    check($conn->begin_transaction(),'Cannot start the table import.');
+                    $transaction=true;
+                }
                 $values=array_values(copy_row($table,$data,$map));
                 check($stmt->execute($values),'Database row refused.');
                 ++$rows;
             }elseif($tag==='F'){
                 check(array_keys($new)===$h['tables'],'Missing tables.');
-                copy_write_file($s,$data,$created);
+                if($batch)$batch->stage($s,$data);else copy_write_file($s,$data,$created);
                 ++$files;
             }else throw new Notice('Unknown archive record.');
         }
+        if($transaction){
+            check($conn->commit(),'Cannot commit the last table.');
+            $transaction=false;
+        }
         check($data===[$rows,$files] && $files>0 && array_keys($new)===$h['tables'],'Incomplete backup.');
         check((int)$wpdb->get_var('SELECT COUNT(*) FROM '.$new[$wpdb->users])>0,'Missing source users.');
-        foreach($new as $table=>$tmp){
-            $live=chr(96).$table.chr(96);
-            $keep=$id.'_o'.count($forward);
-            if(in_array($table,$old,true))$forward[]="$live TO $keep";
-            $forward[]="$tmp TO $live";
-            $reverse[]="$live TO $tmp";
-            if(in_array($table,$old,true))$reverse[]="$keep TO $live";
-        }
-        check(copy_fresh()===$old,'Destination changed. Stop other writers.');
+        [$forward,$reverse]=replace_queries($id,$old,array_keys($new));
+        if($batch){
+            check(replace_ready()===$old,'Target table list changed during restore.');
+            probe(site().'/');
+            $batch->snapshot($id);
+            $snapshot=true;
+            replace_record($id,$old,array_keys($new),$batch->changes,$new[$wpdb->options]);
+            $writing=true;
+            $batch->apply();
+        }else check(copy_fresh()===$old,'Destination changed. Stop other writers.');
         $run('RENAME TABLE '.implode(',',$forward));
         $swapped=true;
         wp_cache_flush();
         check(get_option('siteurl')===$map[$h['url']] && get_option('home')===$map[$h['home']],'Destination addresses failed verification.');
+        if($batch)purge();
         probe(site().'/');
         wp_clear_auth_cookie();
+        if($batch)return 'Website replaced. Restored '.$rows.' rows and checked '.$files.' files. Recovery point '.$id.'. Sign in with the source administrator. Open Site copy for rollback.';
         return 'Restored '.$rows.' rows and '.$files.' files. Sign in with the source administrator. Original tables retained under '.$id.'_o.';
     }catch(\Throwable $e){
+        if($transaction)$conn->rollback();
         if($swapped){
             $run('RENAME TABLE '.implode(',',$reverse));
             wp_cache_flush();
         }
+        if($writing){
+            replace_reverse_files($id,$batch->changes);
+            forget('replace_pending');
+            purge();
+        }
+        if($snapshot)$run("DROP TABLE {$id}_files");
         foreach(array_reverse($created) as $path)if(is_file($path) && !is_link($path))unlink($path);
         foreach($new as $tmp)$run('DROP TABLE '.$tmp);
         throw $e;
     }finally{
-        if(preg_match('/^[A-Z0-9_,]*$/D',$sqlMode))$run("SET SESSION sql_mode='$sqlMode'");
+        if(is_string($sqlMode) && preg_match('/^[A-Z0-9_,]*$/D',$sqlMode))$run("SET SESSION sql_mode='$sqlMode'");
     }
 }
 function copy_download($input){
@@ -339,14 +363,15 @@ function copy_stream_download($file){
 function copy_restore($input){
     copy_access();
     check(!empty($input['confirm']) && ($input['address']??'')===site(),'Type the full destination address to confirm.');
+    $replace=replace_mode($input);
     if(!empty($input['upload'])){
         if(function_exists('set_time_limit'))set_time_limit(0);
-        return copy_finish($input['upload'],trim($input['key']??''));
+        return copy_finish($input['upload'],trim($input['key']??''),$replace);
     }
     $file=$_FILES['backup']??[];
     check(($file['error']??1)===UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name']),'Select a complete backup within the upload limit.');
     if(function_exists('set_time_limit'))set_time_limit(0);
-    return copy_import(fopen($file['tmp_name'],'rb'),trim($input['key']??''));
+    return copy_import(fopen($file['tmp_name'],'rb'),trim($input['key']??''),$replace);
 }
 
 // Upload encrypted fragments outside the webroot. The recovery key is sent only on final submit.
@@ -370,7 +395,7 @@ function copy_part($id,$offset,$total,$bytes){
     $state=opt($slot);
     $session=hash('sha256',wp_get_session_token());
     $size=strlen($bytes);
-    check($size>0 && $size<=524288 && $total>0 && $offset>=0 && $offset+$size<=$total,'Invalid upload size.');
+    check($size>0 && $size<=4194304 && $total>0 && $offset>=0 && $offset+$size<=$total,'Invalid upload size.');
     if($offset===0){
         check($id==='' && str_starts_with($bytes,'SBC1'),'Choose a SiteBridge backup.');
         if($state)copy_expire($state['id']);
@@ -398,15 +423,15 @@ add_action('wp_ajax_sbd_copy_part',static function(){
     try{
         copy_access();
         $part=$_FILES['part']??[];
-        check(($part['error']??1)===UPLOAD_ERR_OK && $part['size']<=524288 && is_uploaded_file($part['tmp_name']),'Upload rejected. Check PHP and proxy limits.');
+        check(($part['error']??1)===UPLOAD_ERR_OK && $part['size']<=4194304 && is_uploaded_file($part['tmp_name']),'Upload rejected. Check PHP and proxy limits.');
         $id=lock_call(static function()use($part){
-            if(empty($_POST['offset']))copy_fresh();
+            if(empty($_POST['offset']))replace_mode(wp_unslash($_POST));
             return copy_part($_POST['upload']??'',(int)($_POST['offset']??-1),(int)($_POST['total']??0),file_get_contents($part['tmp_name']));
         });
         wp_send_json_success($id);
     }catch(\Throwable $e){wp_send_json_error(problem($e),400);}
 });
-function copy_finish($id,$key){
+function copy_finish($id,$key,$replace=false){
     $slot='part_'.get_current_user_id();
     $state=opt($slot);
     check($state && $state['id']===$id && $state['session']===hash('sha256',wp_get_session_token()) && $state['expires']>time(),'Upload expired.');
@@ -415,6 +440,6 @@ function copy_finish($id,$key){
     $f=fopen($path,'rb');
     check($f!==false,'Cannot open backup.');
     forget($slot);
-    try{return copy_import($f,$key);}
+    try{return copy_import($f,$key,$replace);}
     finally{fclose($f);copy_expire($id);}
 }

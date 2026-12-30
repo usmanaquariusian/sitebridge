@@ -3,7 +3,7 @@ Tags: deployment, staging, github, backups
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 5.0.2
+Stable tag: 5.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -13,12 +13,12 @@ Review tracked theme code, send selected WordPress content, check GitHub Actions
 
 SiteBridge connects each sending WordPress installation to its own private GitHub App. It can also compare and send content between explicitly paired WordPress sites. Elementor and WooCommerce are optional. The dashboard is available to trusted single-site administrators under Tools > Deployment Manager.
 
-Start with an encrypted backup for a fresh, isolated staging installation. Use Standard for selected content, GitHub for reviewed manual pulls, or Advanced for an independent Actions receiver. Manual pulls can replace executable website code. Only trust protected repositories and administrators.
+Restore a trusted encrypted backup onto a fresh installation or replace an isolated existing staging site. Use Standard for selected content, GitHub for reviewed manual pulls, or Advanced for an independent Actions receiver. Manual pulls can replace executable website code. Only trust protected repositories and administrators.
 
 == Installation ==
 
 1. Install the standalone ZIP on each single site with PHP 8.1+, OpenSSL, Sodium, zlib and a MySQL-compatible database with named locks. Keep HTTPS, stable salts and independent backups. Never load two editions simultaneously.
-2. For a first copy only, isolate a fresh staging site with matching versions and prefix. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Keep only SiteBridge active. Leave loopback health checks available.
+2. Isolate staging with a matching WordPress version and database prefix. Version 5.1.0 accepts SiteBridge 5.0.2 and 5.1.0 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
 3. Open Site copy and save the private key separately from your encrypted backup. Restore only trusted archives on a disposable destination. Sign in with the source administrator afterwards. Check vendor secrets and integrations. Never restore onto a working store.
 4. Use Content > Connections to pair a sending URL and public signing key with the HTTPS receiver. Review content in the destination Inbox.
 5. Optionally authorize a separate GitHub App per site. Pick one private website repository. Connect receivers to matching tracked files on staging and production before editing. Choose read-only registration on live. Push from local, pull on staging, test, promote from staging and pull on live.
@@ -53,6 +53,10 @@ Your chosen WordPress destination receives signed comparison requests containing
 For Advanced automation, open Advanced to generate a workflow using the existing release branch. The optional review branch requires temporary Workflows write access. Grant it only during setup, approve the installation change and revoke it afterwards. Copying the preview into GitHub avoids granting this permission. Review existing CI triggers before creating any branch. Merging can deploy immediately. Use the separate SiteBridge recovery kit for this SSH workflow or configure your own pipeline. The Download ZIP button downloads a snapshot from GitHub to your browser. It does not update your checkout.
 
 == Changelog ==
+
+= 5.1.0 =
+* Replace populated staging databases and matching files with a recovery point. Keep the destination address, configuration and verified incoming connection. Files absent from the backup remain on disk.
+* Existing administrator accounts and transactions are replaced. Use only on isolated test sites. The old tables and overwritten file bytes remain in your database. Review disk space and restrict access to recovery data.
 
 = 5.0.2 =
 * Stream encrypted backups without accumulating the entire response in PHP page buffers.

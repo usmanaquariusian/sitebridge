@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.0.2 test build, stable version 4.1.0 · Private development**
+**5.1.0 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,13 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.1.0 test build - 2026-12-30 - feature/site-copy-and-pull
+
+- Separate populated-site replacement from fresh restore. Accept 5.0.2 backups. Production and persistent object caches remain blocked. Require confirmation, preserved host configuration and an isolated receiver. Fixed the stale footer version.
+- Stages rows in shadow tables and authenticates the archive before installing replacement files. Retains original tables and stores overwritten bytes as database chunks, with a signed recovery record. Automatic reversal on caught check failures and manual rollback from Site copy. Retains destination-only files. The independent server backup remains necessary.
+- Verified on disposable installations with existing users and a destination-only table, changed files, interrupted uploads, health failure and later edit rejection. A full-size 5.0.2 local export restored 76 tables and 19,676 files on an isolated MySQL fixture with simulated homepage checks. Manual rollback passed. Peak memory 96 MiB. This does not establish a successful remote store migration.
+- Test the deployment environment, authorization, cache isolation and independent recovery before applying. Do not enable on production. Stable tag remains v4.1.0.
 
 ### 5.0.2 test build - 2026-12-30 - feature/site-copy-and-pull
 

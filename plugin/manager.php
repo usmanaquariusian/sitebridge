@@ -10,8 +10,9 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.0.2';
+const VER = '5.1.0';
 require_once __DIR__.'/copy.php';
+require_once __DIR__.'/replace.php';
 require_once __DIR__.'/pull.php';
 require_once __DIR__.'/workspace.php';
 
@@ -1359,6 +1360,7 @@ function operation($input) {
     $slot='review_'.get_current_user_id();
     if($action==='manual_pair')return manual_pair($input);
     if(in_array($action,['pull_apply','pull_undo'],true))return pull_execute($input);
+    if($action==='site_undo')return replace_undo($input);
     if($action==='copy_restore')return copy_restore($input);
     if(str_starts_with($action,'gh_'))return gh_execute($input);
 
@@ -1498,9 +1500,11 @@ add_action('admin_post_sbd_manage',static function(){
         $error=false;
     } catch(\Throwable $e){$msg=problem($e);$error=true;}
     while(ob_get_level()>$level)ob_end_clean();
-    if(!$error && ($input['do']??'')==='copy_restore')wp_die(esc_html($msg).' <a href="'.esc_url(wp_login_url()).'">Sign in</a>','Site restored',['response'=>200]);
+    if(!$error && in_array($input['do']??'',['copy_restore','site_undo'],true))wp_die(esc_html($msg).' <a href="'.esc_url(wp_login_url()).'">Sign in</a>','Site restored',['response'=>200]);
     set_transient('sbd_flash_'.get_current_user_id(),[$msg,$error],120);
-    wp_safe_redirect(admin_url_for($tab));exit;
+    $redirect=admin_url_for($tab);
+    if($tab==='copy' && ($input['method']??'')==='replace')$redirect=add_query_arg('restore','replace',$redirect);
+    wp_safe_redirect($redirect);exit;
 });
 add_action('admin_menu',static function(){
     if(admin_ok())add_management_page('Deployment Manager','Deployment Manager','manage_options',PAGE,__NAMESPACE__.'\\screen');
@@ -1752,5 +1756,5 @@ HTML;
         echo '</tbody></table></div>';
         form('clear',$tab);submit('Clear log',false,false);echo '</section>';
     }
-    echo '<p>SiteBridge 4.0 · Use Git for custom code and native installers for plugin and database upgrades.</p></div>';
+    echo '<p>SiteBridge '.esc_html(VER).' · Use Git for custom code and native installers for plugin and database upgrades.</p></div>';
 }

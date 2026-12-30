@@ -39,7 +39,7 @@ function workspace_home($target,$pending,$counts,$warning){
         !empty($counts['waiting'])=>['Waiting for approval','Open the receiving site to approve the latest release.','waiting','View submission'],
         (bool)($in||$target)=>['Content connected',$target?'Sending to '.$target:'Receiving from '.$in['from'],$target?'changes':'inbox',$target?'View changes':'Check Inbox'],
         (bool)($manual||gh_config())=>['Code connected','Check the repository for updates or pair WordPress sites to send content.','github','Review code'],
-        default=>['Start with a site copy','Download an encrypted copy here and restore it on a fresh staging site. Already have matching sites? Choose Standard below.','copy','Copy a site']
+        default=>['Start with a site copy','Download an encrypted copy or restore it on an isolated staging site. Already have matching sites? Choose Standard below.','copy','Copy a site']
     };
     echo '<div class="sb-home"><small>NEXT STEP</small><h2>'.esc_html($next[0]).'</h2><p>'.esc_html($next[1]).'</p><a class="button" href="'.esc_url(admin_url_for($next[2])).'">'.esc_html($next[3]).' →</a></div>';
     if(!opt('pull_journal'))pull_panel($manual,true);
@@ -62,17 +62,40 @@ function copy_page(){
     <label><input required type="checkbox" name="confirm" value="1"> I saved the key. SiteBridge cannot recover a lost key.</label><br>';
     submit('Download encrypted backup');
     echo '</section>';
-    box('2 · Restore on fresh staging','Use the same WordPress and SiteBridge versions and table prefix. Restore replaces the initial database and users. Sign back in with your source account.');
+    $replacing=($_GET['restore']??'')==='replace';
+    $backup=opt('replace_pending')?:opt('site_backup');
+    if($backup){
+        box('Recover the previous website','Recovery point from '.($backup['date']??'').' UTC. This returns users, orders and settings to their earlier state. Any newer data will no longer be live.');
+        echo '<details><summary>Roll back website</summary>';
+        form('site_undo','copy',digest($backup));
+        echo '<p><label>Type '.esc_html(site()).'<br><input name="address" required autocomplete="off" type="text"></label></p>
+        <p><label>Type ROLL BACK<br><input name="phrase" required pattern="ROLL BACK" autocomplete="off"></label></p>';
+        submit('Roll back website',true,false);
+        echo '</details></section>';
+    }
+    box('2 · Restore a backup','Choose a destination type. Only use backups you created and trust.');
+    echo '<div class="sb-grid">';
+    foreach(['fresh'=>['Fresh installation','Start with a clean WordPress database. Existing site data will block this method.'],'replace'=>['Replace existing website','Replace the database and matching files on a populated staging site. Save a recovery point automatically.']] as $value=>[$title,$hint]){
+        $selected=($value==='replace')===$replacing;
+        echo '<section><h2>'.$title.'</h2><p>'.$hint.'</p><a class="button '.($selected?'button-primary':'').'" href="'.esc_url(add_query_arg('restore',$value,admin_url_for('copy')).'#restore-method').'">'.($selected?'Selected':'Choose').' · '.$title.'</a></section>';
+    }
+    echo '</div><div id="restore-method" style="scroll-margin-top:75px"></div><h3>'.($replacing?'Replace '.esc_html(site()):'Restore to fresh WordPress').'</h3>';
     try{
-        copy_fresh();
+        if($replacing)replace_ready();else copy_fresh();
         form('copy_restore','copy');
+        if($replacing){
+            echo '<input type="hidden" name="method" value="replace">
+            <div class="notice notice-warning inline"><p><strong>Users, orders, submissions and settings here will be replaced.</strong> Sign in afterwards with the source administrator. The destination URL and server configuration stay in place. Files absent from the backup remain on disk. Stop edits and isolate the site from customers, payments, webhooks and email.</p></div>
+            <p><label><input type="checkbox" required name="isolated" value="1"> I have isolated this staging site, paused other writes and verified an independent backup.</label></p>
+            <p><label>Type REPLACE to confirm<br><input name="phrase" required pattern="REPLACE" autocomplete="off"></label></p>';
+        }
         echo '<p>Disable outgoing mail, payments, scheduled tasks and public access first. Only restore a backup you made yourself. Large files upload in chunks. Keep this tab open. The final restore still needs sufficient server time and disk space.</p>
-        <p><label>Backup file · .sbc<br><input type="file" required name="backup" accept=".sbc"></label></p>
+        <p><label>Backup file · .sbc<br><input type="file" data-size="'.(wp_max_upload_size()>=8388608?4194304:524288).'" required name="backup" accept=".sbc"></label></p>
         <p><label>Private recovery key<br><input type="password" name="key" autocomplete="off" size="64" required pattern="[a-f0-9]{64}"></label></p>
         <p><label>Type '.esc_html(site()).' to replace this installation<br><input required name="address" type="text" autocomplete="off"></label></p>
-        <label><input required type="checkbox" name="confirm" value="1"> This site is disposable, isolated and backed up. I trust the included code.</label><br>';
+        <label><input required type="checkbox" name="confirm" value="1"> I trust this backup and authorize replacing the destination users and data.</label><br>';
         echo '<input type="hidden" name="upload" value=""><p class="sb-progress" role="status" aria-live="polite"></p>';
-        submit('Restore this site');
+        submit($replacing?'Replace existing website':'Restore this site');
         echo <<<'HTML'
 <script>
 (()=>{
@@ -83,12 +106,16 @@ function copy_page(){
   event.preventDefault();
   if(button.disabled)return;
   button.disabled=true;
-  const file=field.files[0], step=524288;
+  const file=field.files[0], step=Number(field.dataset.size)||524288;
   let id='';
   try{
    for(let offset=0;offset<file.size;offset+=step){
     const data=new FormData();
     data.set('action','sbd_copy_part');
+    for(const key of ['method','phrase','address','isolated']){
+     const el=form.elements.namedItem(key);
+     if(el && (el.type!=='checkbox'||el.checked))data.set(key,el.value);
+    }
     data.set('_wpnonce',form.elements._wpnonce.value);
     data.set('part',file.slice(offset,offset+step),'part.bin');
     data.set('upload',id);
@@ -111,7 +138,8 @@ function copy_page(){
 </script>
 HTML;
     }catch(\Throwable $e){
-        echo '<p>'.esc_html($e instanceof Notice?$e->getMessage():'Check the destination configuration.').'</p><details><summary>Prepare a fresh staging site</summary><p>Set WP_ENVIRONMENT_TYPE to staging on the new host. Activate only SiteBridge. Disable external object cache, block external side effects and keep the site private. Never change a live site’s environment to bypass these checks.</p></details>';
+        if($replacing)echo '<p>'.esc_html($e instanceof Notice?$e->getMessage():'Review staging configuration.').'</p>';
+        else echo '<p>'.esc_html($e instanceof Notice?$e->getMessage():'Check the destination configuration.').'</p><details><summary>Prepare a fresh staging site</summary><p>Set WP_ENVIRONMENT_TYPE to staging on the new host. Activate only SiteBridge. Disable external object cache, block external side effects and keep the site private. Never change a live site’s environment to bypass these checks.</p></details>';
     }
     echo '</section>';
     box('3 · Connect your sites','Once both sites match, use Standard for future changes. Pair with the public signing key on the receiving site.');
