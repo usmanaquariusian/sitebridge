@@ -7,9 +7,10 @@ const TYPES = ['page','post','elementor_library','product'];
 const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode','_elementor_version',
     '_elementor_pro_version','_elementor_template_type','_elementor_template_sub_type',
     '_elementor_popup_display_settings','_wp_page_template','_thumbnail_id'];
-const MAX_BODY = 7340032;
-const MAX_MEDIA = 4194304;
-const VER = '1.0.0';
+const MAX_ITEMS = 20;
+const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
+const MAX_MEDIA = 10 * 1024 * 1024;
+const VER = '1.1.0';
 
 class Notice extends \RuntimeException {}
 function check($ok,$message) {
@@ -195,7 +196,7 @@ function discover($data,&$media) {
     foreach($data as $v) if (is_array($v)) discover($v,$media);
 }
 function build($ids) {
-    check(count($ids)>0 && count($ids)<=12,'Choose between one and twelve items.');
+    check(count($ids)>0 && count($ids)<=MAX_ITEMS,'Choose between one and twenty items.');
     $rows=$media=[];
     foreach($ids as $id){
         check($id>0 && current_user_can('edit_post',$id),'Cannot export this item.');
@@ -228,7 +229,7 @@ function media_path($a) {
     return wp_get_upload_dir()['basedir'].'/'.$a['name'];
 }
 function inspect($pkg) {
-    check(is_array($pkg['rows']??null) && count($pkg['rows'])>0 && count($pkg['rows'])<=12 && is_array($pkg['media']) && count($pkg['media'])<=250,'Invalid selection size.');
+    check(is_array($pkg['rows']??null) && count($pkg['rows'])>0 && count($pkg['rows'])<=MAX_ITEMS && is_array($pkg['media']) && count($pkg['media'])<=250,'Invalid selection size.');
     $result=['files'=>[],'items'=>[]];
     foreach($pkg['rows'] as $r) {
         shape($r);
@@ -265,6 +266,20 @@ function accept_message($req,$offline) {
             save($bucket,$seen);
             $data=$msg['data'];
             $state=inspect($data['package']);
+            $total=0;
+            foreach($data['package']['media'] as $i=>$asset) {
+                if(!isset($asset['bytes'])) continue;
+                check(is_string($asset['bytes']),'Invalid file format.');
+                if($state['files'][$i]) {
+                    unset($data['package']['media'][$i]['bytes']);
+                    continue;
+                }
+                $decoded=base64_decode($asset['bytes'],true);
+                check($decoded!==false,'Invalid file encoding.');
+                $total+=strlen($decoded);
+                unset($decoded);
+                check($total<=MAX_MEDIA,'Over 10 MB of new media. Split the transfer.');
+            }
             if ($msg['action']==='preview') {global $wpdb;return ['ok'=>true,'state'=>$state,'runtime'=>[PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]];}
             if (!$offline && $msg['action']==='validate') {
                 check($state===$data['state'],'Destination changed.');
@@ -488,7 +503,9 @@ function operation($input) {
         $pkg=build($ids);
         $state=send('preview',['package'=>$pkg])['state'];
         check(count($state['files'])===count($pkg['media']) && count($state['items'])===count($ids),'Unexpected preview.');
-        $preview=['ids'=>$ids,'state'=>$state,'hash'=>digest($pkg),'url'=>target(),'expires'=>time()+900,'ticket'=>bin2hex(random_bytes(16))];
+        $bytes=0;
+        foreach($pkg['media'] as $i=>$file) if(!$state['files'][$i]) $bytes+=$file['size'];
+        $preview=['bytes'=>$bytes,'ids'=>$ids,'state'=>$state,'hash'=>digest($pkg),'url'=>target(),'expires'=>time()+900,'ticket'=>bin2hex(random_bytes(16))];
         save($slot,$preview);
         return 'Compared with the destination. No content has been applied.';
     }
@@ -500,7 +517,7 @@ function operation($input) {
         $size=0;
         foreach($pkg['media'] as $i=>$a) if (!$review['state']['files'][$i]){
             $size+=$a['size'];
-            check($size<=MAX_MEDIA,'Over 4 MB of new media. Pre-stage large files using the same upload paths first.');
+            check($size<=MAX_MEDIA,'Over 10 MB of new media. Pre-stage large files using the same upload paths first.');
             $pkg['media'][$i]['bytes']=base64_encode(file_get_contents(media_path($a)));
         }
         send('submit',['package'=>$pkg,'state'=>$review['state']]);
@@ -636,14 +653,25 @@ function screen(){
             box('Review transfer','Existing items keep their publication status. New pages and posts arrive as drafts. Destination approval is required.');
             foreach ($review['ids'] as $i=>$id) echo '<p>'.esc_html(get_the_title($id)).' · '.($review['state']['items'][$i]['id']?'Update':'Create draft').'</p>';
             echo '<p>'.count(array_filter($review['state']['files'])).' media files already present · '.count(array_filter($review['state']['files'],static fn($v)=>!$v)).' new files</p>';
-            form('send',$tab,$review['ticket']);submit('Send for approval');echo '</section>';
+            $bytes=$review['bytes']??0;
+            echo '<p>New media · '.esc_html(size_format($bytes,2)).' of 10 MB</p>';
+            if ($bytes>MAX_MEDIA) echo '<p>Split this batch or copy large uploads to the destination first.</p>';
+            else {form('send',$tab,$review['ticket']);submit('Send for approval');}
+            echo '</section>';
         }
-        box('Choose content','Compare up to 12 items by type and permalink. Includes titles, text, featured images and Elementor layouts. Orders, users, prices, stock, display conditions and site settings stay on the destination.');
+        box('Choose content','Compare up to 20 items by type and permalink. Includes titles, text, featured images and Elementor layouts. Orders, users, prices, stock, display conditions and site settings stay on the destination.');
         if (!$target) echo '<a href="'.esc_url(admin_url_for('connections')).'">Connect a destination first</a>';
         else {
             form('preview',$tab);
             $sent=opt('tracking')[$target]??[];
-            echo '<input type="search" placeholder="Filter by title or type" aria-label="Filter content" oninput="for(const row of this.form.querySelectorAll(\'tbody tr\'))row.hidden=!row.textContent.toLowerCase().includes(this.value.toLowerCase())">';
+            echo '<div id="sbd-picker" data-limit="'.MAX_ITEMS.'" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <input type="search" placeholder="Filter by title, type or state" aria-label="Filter content">
+                <label><input type="checkbox" data-unsent> Skip already sent</label>
+                <button type="button" class="button" data-pick style="margin:0">Select 20</button>
+                <button type="button" class="button" data-next style="margin:0">Next 20</button>
+                <button type="button" class="button-link" data-clear>Clear selection</button>
+                <strong role="status" aria-live="polite"></strong>
+            </div>';
             echo '<div class="list"><table class="widefat striped"><thead><tr><th>Title</th><th>Type</th><th>Local state</th></tr></thead><tbody>';
             foreach(get_posts(['post_type'=>TYPES,'post_status'=>['draft','publish'],'numberposts'=>-1,'orderby'=>'modified','has_password'=>false]) as $p){
                 if (!$p->post_name || !current_user_can('edit_post',$p->ID) || get_post_meta($p->ID,'_elementor_template_type',true)==='kit')continue;
@@ -651,9 +679,60 @@ function screen(){
                 echo '<tr><td><label><input type="checkbox" name="ids[]" value="'.(int)$p->ID.'"> '.esc_html($p->post_title?:$p->post_name).'</label></td><td>'.esc_html($p->post_type).'</td><td>'.esc_html($label).'</td></tr>';
             }
             echo '</tbody></table></div>';
+            echo <<<'HTML'
+<script>
+(function(){
+    const bar=document.getElementById('sbd-picker'), form=bar.closest('form');
+    const list=form.querySelector('.list'), boxes=Array.from(list.querySelectorAll('input[name="ids[]"]'));
+    const search=bar.querySelector('[type=search]'), unsent=bar.querySelector('[data-unsent]');
+    const pick=bar.querySelector('[data-pick]'), next=bar.querySelector('[data-next]'), clear=bar.querySelector('[data-clear]');
+    const limit=Number(bar.dataset.limit), status=bar.querySelector('[role=status]');
+    let matches=[], offset=0;
+    function update(){
+        const selected=boxes.filter(box=>box.checked);
+        const hidden=selected.filter(box=>box.closest('tr').hidden).length;
+        for(const box of boxes) box.disabled=!box.checked && selected.length>=limit;
+        status.textContent=selected.length+' of '+limit+' selected'+(hidden?' ('+hidden+' hidden)':'')+' · '+matches.length+' matching';
+        pick.disabled=!matches.length;
+        pick.textContent='Select '+Math.min(limit,matches.length);
+        next.disabled=offset+limit>=matches.length;
+        next.textContent=next.disabled?'Next batch':'Next '+Math.min(limit,matches.length-offset-limit);
+        clear.disabled=!selected.length;
+        for(const button of form.querySelectorAll('button:not([type=button])')) button.disabled=!selected.length;
+    }
+    function filter(){
+        offset=0;
+        const query=search.value.toLowerCase().trim();
+        matches=boxes.filter(box=>{
+            const row=box.closest('tr');
+            row.hidden=(unsent.checked && row.lastElementChild.textContent==='Sent') || !row.textContent.toLowerCase().includes(query);
+            return !row.hidden;
+        });
+        list.scrollTop=0;
+        update();
+    }
+    function batch(start){
+        offset=start;
+        const group=new Set(matches.slice(start,start+limit));
+        for(const box of boxes) box.checked=group.has(box);
+        list.scrollTop=matches[start]?matches[start].closest('tr').getBoundingClientRect().top-list.getBoundingClientRect().top+list.scrollTop:0;
+        if (!start) list.scrollTop=0;
+        update();
+    }
+    search.addEventListener('input',filter);
+    unsent.addEventListener('change',filter);
+    pick.addEventListener('click',()=>batch(0));
+    next.addEventListener('click',()=>batch(offset+limit));
+    clear.addEventListener('click',()=>{for(const box of boxes)box.checked=false;offset=0;update();});
+    list.addEventListener('change',update);
+    document.addEventListener('DOMContentLoaded',update,{once:true});
+    filter();
+})();
+</script>
+HTML;
             echo '<button name="download" value="1" class="button" style="float:right">Download signed file</button>';
             submit('Preview changes');
-            echo '<p>For sites blocking direct transfers, upload the signed file in the destination Inbox within 24 hours. Files are signed, not encrypted. Store privately. Pre-stage media over the 4 MB total limit.</p>';
+            echo '<p>For sites blocking direct transfers, upload the signed file in the destination Inbox within 24 hours. Files are signed, not encrypted. Store privately. Pre-stage media over the 10 MB total limit.</p>';
         }
         echo '</section>';
     } elseif ($tab==='inbox') {
