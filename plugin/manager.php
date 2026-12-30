@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '2.0.0';
+const VER = '3.0.0';
 
 class Notice extends \RuntimeException {}
 function check($ok,$message) {
@@ -169,15 +169,15 @@ function plan($a,$b){
     check(isset($a['core']['SiteBridge'],$b['core']['SiteBridge']),'Upgrade SiteBridge on both sites and preview again.');
     $blocks=$review=[];
     foreach(['code','core','plugins','runtime','db','schema','settings'] as $group)$diff[$group]=differences($a,$b,$group);
-    if($diff['code'])$blocks[]='Deploy the listed custom files first. Wait for the code deployment and its health check to succeed, then scan again.';
+    if($diff['code'])$blocks[]='Push custom code through Git first. Wait for the deployment health check and scan again.';
     if($diff['core'])$blocks[]='Match the WordPress, SiteBridge and theme versions before transferring content.';
     foreach($diff['plugins'] as $name=>[$left,$right]){
         if(in_array($name,apply_filters('sitebridge_environment_plugins',[],$name,$left,$right),true) ||
             (!str_ends_with($left,' · active') && !str_ends_with($right,' · active')))$review[]='Review environment or inactive plugin '.$name.'.';
-        else $blocks[]='Match the installed version and activation of '.$name.' using the vendor package. Check dependencies first.';
+        else $blocks[]='Match versions and activation for '.$name.'. Use the plugin push below when available.';
     }
     foreach(['Source'=>$a,'Destination'=>$b] as $label=>$site)foreach($site['issues'] as $issue)$blocks[]=$label.' · '.$issue;
-    if($diff['db'])$blocks[]='Finish native database updates on both sites and compare the version markers again. Never edit version records by hand.';
+    if($diff['db'])$blocks[]='After plugin deployment, scan again. Complete any remaining native database upgrades before sending content.';
     if($diff['schema'])$review[]='Check the listed table structures with the plugin owner before approval. Run required migrations on the destination.';
     if($diff['settings'])$review[]='Review the listed settings in WordPress. Keep intentional environment differences.';
     if($diff['runtime'])$review[]='Runtime versions differ. Verify compatibility on the destination.';
@@ -240,6 +240,134 @@ function report_plan($p){
         echo '</tbody></table></details>';
     }
 }
+
+function plugin_tree($file,$source=false){
+    require_once ABSPATH.'wp-admin/includes/plugin.php';
+    check(preg_match('~^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.php$~D',$file) && isset(get_plugins()[$file]) && is_plugin_active($file),'Choose an installed active directory plugin.');
+    $root=WP_PLUGIN_DIR.'/'.dirname($file);
+    check(is_dir($root) && !is_link($root),'Linked plugin folders require manual deployment.');
+    $paths=[];$total=0;
+    $iter=new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::SELF_FIRST);
+    foreach($iter as $f){
+        check(!$f->isLink(),'Linked plugin files require manual review.');
+        if(!$f->isFile())continue;
+        $name=str_replace('\\','/',substr($f->getPathname(),strlen($root)+1));
+        // Elementor Pro ships a hidden development-only Webpack configuration.
+        if($source && $file==='elementor-pro/elementor-pro.php' && $name==='modules/notes/.grunt-config/webpack.config.js')continue;
+        check(count($paths)<30000 && ($total+=$f->getSize())<=268435456,'Plugin exceeds 256 MiB or 30,000 files.');
+        if($source)check(strlen($name)<500 && preg_match('~^(?!\.)(?!.*\/\.)[a-zA-Z0-9_@+., /-]+$~D',$name) &&
+            !preg_match('~(?:^|/)(?:wp-config\.php|[^/]*\.(?:key|pem|log|sql|bak|zip|gz|ini))$~i',$name),'Review unsupported or private plugin files before deployment.');
+        $paths[$name]=hash_file('sha256',$f->getPathname());
+        check($paths[$name]!==false,'Cannot read a plugin file.');
+    }
+    ksort($paths,SORT_STRING);
+    return digest($paths);
+}
+function runner(){
+    $config=apply_filters('sitebridge_runner',[]);
+    if(!$config || ($config['target']??'')!==opt('target','') || !in_array($config['stage']??'', ['staging','production'],true))return [];
+    $dir=realpath($config['directory']??'');
+    if(!$dir || !is_dir($dir) || str_starts_with(strtolower(wp_normalize_path($dir)).'/',strtolower(wp_normalize_path(ABSPATH))))return [];
+    $config['directory']=$dir;
+    return $config;
+}
+function helper_state($cfg,$name){
+    $path=$cfg['directory'].'/'.$name.'.json';
+    return is_file($path) && filesize($path)<8192 ? (json_decode(file_get_contents($path),true)?:[]) : [];
+}
+function busy($config){
+    $dir=$config['directory'];
+    return file_exists($dir.'/request.job') || file_exists($dir.'/running.job');
+}
+function online($config){
+    $beat=helper_state($config,'heartbeat');
+    return ($beat['target']??null)===$config['target'] && abs(time()-($beat['time']??0))<180;
+}
+function upgrades($p){
+    $updates=[];
+    foreach($p['diff']['plugins'] as $file=>[$a,$b]){
+        if(!preg_match('~^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+\.php$~D',$file) ||
+            !str_ends_with($a,' · active') || !str_ends_with($b,' · active'))continue;
+        $new=explode(' · ',$a)[0];$old=explode(' · ',$b)[0];
+        if(version_compare($new,$old,'>'))$updates[$file]=compact('old','new');
+    }
+    return $updates;
+}
+function queue_job($input){
+    $cfg=runner();
+    check(admin_ok() && current_user_can('update_plugins') && current_user_can('install_plugins') && !is_multisite() && !empty($input['confirm']),'An administrator must approve this deployment.');
+    check($cfg && !busy($cfg) && online($cfg),'Check the deployment helper and previous request.');
+    $dest=target();
+    $scan=send('scan',[]);
+    $local=inventory();$remote=$scan['inventory'];
+    check(!$scan['pending'] && !$scan['recovery'] && !opt('recovery') && (opt('pending')['expires']??0)<time(),'Resolve pending reviews or recovery first.');
+    check(hash_equals(digest([$local,$remote,$dest]),$input['ticket']??''),'The comparison changed. Review the latest scan.');
+    $p=plan($local,$remote);
+    $job=['kind'=>$input['do']==='push_git'?'git':'plugin','to'=>$dest,'time'=>time(),'id'=>bin2hex(random_bytes(16))];
+    if($job['kind']==='git'){
+        check($p['diff']['code'],'No custom code changes.');
+        check(!array_diff_key($remote['code'],$local['code']),'File removal requires manual review.');
+        $job['code']=$local['code'];
+    }else{
+        check(!$p['diff']['code'] && !$p['diff']['core'] && !$local['issues'] && !$remote['issues'],'Deploy code first and resolve native update warnings.');
+        $file=$input['plugin']??'';
+        $versions=upgrades($p)[$file]??null;
+        check($versions && $file!=='sitebridge-deployment-manager/sitebridge.php','Only active matching plugins can be upgraded. Update SiteBridge separately.');
+        $remoteTree=send('fingerprint',['file'=>$file]);
+        check($remoteTree['version']===$versions['old'],'Destination changed.');
+        $job+=$versions+['file'=>$file,'tree'=>plugin_tree($file,true),'expected'=>$remoteTree['tree']];
+    }
+    $raw=json($job);
+    $request=bin2hex(sodium_crypto_sign_detached($raw,sodium_crypto_sign_secretkey(pair())))."\n".$raw;
+    $file=$cfg['directory'].'/request.job';
+    $tmp=$file.'.'.$job['id'];
+    check(strlen($raw)<131072 && file_put_contents($tmp,$request,LOCK_EX)===strlen($request) && rename($tmp,$file),'Could not save the approved request.');
+    $message='Queued '.($job['file']??'custom code').' for '.$dest.'. Check Overview for the result.';
+    event($message);
+    return $message;
+}
+function pipeline($local,$remote,$p,$paused,$counts){
+    $cfg=runner();
+    $stage=$cfg?ucfirst($cfg['stage']):'Destination';
+    $git=$p['diff']['code'];$updates=upgrades($p);
+    $ticket=digest([$local,$remote,target()]);
+    $busy=$cfg && busy($cfg);
+    $ready=$cfg && online($cfg) && !$busy && !$paused && current_user_can('install_plugins') && current_user_can('update_plugins');
+    box('Push to '.$stage);
+    if($cfg){
+        $result=helper_state($cfg,'result');
+        if($result)echo '<p><b>'.esc_html(gmdate('Y-m-d H:i',$result['time']).' UTC · '.$result['status']).'</b> '.esc_html($result['message']).'</p>';
+        if($busy)echo '<p>Deployment queued or running. Scan again in a minute.</p>';
+        elseif(!online($cfg))echo '<p>The deployment helper is offline. Sign in on the configured computer and scan again.</p>';
+        if(!empty($cfg['actions']))echo '<a href="'.esc_url($cfg['actions']).'" target="_blank" rel="noopener">View GitHub Actions</a>';
+    }else echo '<p>Connect the private deployment helper for Git and plugin updates. Content approvals are available through the paired Inbox.</p>';
+    if($paused)echo '<p>Resolve pending approvals or recovery first.</p>';
+    echo '<hr><h3>1 · Custom code via Git</h3>';
+    if(!$git)echo '<p>Scanned files match.</p>';
+    else{
+        echo '<p>'.esc_html(implode(', ',array_keys($git))).'</p>';
+        if($ready){
+            form('push_git','overview',$ticket);
+            echo '<p><label><input name="confirm" type="checkbox" value="1" required> I reviewed these files and approve committing and pushing them to '.esc_html(target()).'.</label></p>';
+            submit('Push code to '.$stage);
+        }
+    }
+    echo '<hr><h3>2 · Plugin updates</h3>';
+    if(!$updates)echo '<p>No active plugin upgrades ready.</p>';
+    foreach($updates as $file=>$versions){
+        echo '<p><strong>'.esc_html($file).'</strong> · '.esc_html($versions['old'].' → '.$versions['new']).'</p>';
+        if($ready && !$git && !$p['diff']['core'] && !$local['issues'] && !$remote['issues']){
+            form('push_plugin','overview',$ticket);
+            echo '<input type="hidden" name="plugin" value="'.esc_attr($file).'"><label><input type="checkbox" name="confirm" value="1" required> I approve deploying this trusted installed plugin directory to '.esc_html(target()).'. The server backs up plugins and the database before installation.</label><br>';
+            submit('Push '.dirname($file).' to '.$stage);
+        }
+    }
+    echo '<hr><h3>3 · Database content</h3><p>'.(int)$counts['changes'].' changes · '.(int)$counts['waiting'].' awaiting approval</p>';
+    if($p['blocks'] || $paused || $busy)echo '<p>Content is paused until the earlier steps are resolved.</p>';
+    elseif($counts['changes'])echo '<a class="button button-primary" href="'.esc_url(admin_url_for('changes')).'">Choose changes for '.esc_html($stage).'</a>';
+    echo '<p>Preview and send selected records. Approve them in the destination Inbox. To undo an applied batch, use History on that site.</p></section>';
+}
+
 function overview($target,$pending,$counts,$warning){
     if(opt('recovery')){
         box('Resolve the interrupted release first','Open History and Diagnostics on this site. Further incoming changes are paused.');
@@ -250,7 +378,9 @@ function overview($target,$pending,$counts,$warning){
         echo '<a class="button button-primary" href="'.esc_url(admin_url_for('inbox')).'">Review Inbox</a></section>';
     }
     if(!$target){
-        box('Receiving site','Review incoming releases in Inbox. Connect an outgoing destination only when this site should also send changes.');
+        box('Receiving site','Review incoming releases in Inbox. Use History to reverse the last approved content deployment.');
+        echo '<a class="button" href="'.esc_url(admin_url_for('history')).'">Restore content</a></section>';
+        box('Push to Production · Disconnected','Connect a verified production destination in Connections and configure its separate deployment helper before promotion.');
         echo '</section>';return;
     }
     try {
@@ -264,12 +394,15 @@ function overview($target,$pending,$counts,$warning){
         box('Next step',$p['blocks'][0]??($p['review']?'Review the differences below before sending content.':($counts['changes']?'Open Changes and preview a batch.':'No supported content changes detected.')));
         echo '<p><b>'.(int)$counts['changes'].' content changes · '.(int)$counts['waiting'].' awaiting approval</b></p>';
         echo '<a class="button" href="'.esc_url(admin_url_for('overview')).'">Scan again</a> <a class="button" href="'.esc_url(admin_url_for('changes')).'">View changes</a></section>';
+        pipeline($here,$there,$p,$reply['recovery'] || $reply['pending'] || opt('recovery') || ($pending['expires']??0)>=time(),$counts);
+        echo '<details><summary>Deployment order and recovery</summary>';
         box('Deployment order');
         echo '<ol><li>Back up destination files and database. Confirm you can restore them outside WordPress.</li>
         <li>Deploy custom code through Git and wait for the health check. Match required core, theme and plugin versions using their installers.</li>
         <li>Complete native database upgrades. Review schema and settings differences, then scan again.</li>
         <li>Preview selected content, send it and approve it in the destination Inbox.</li>
         <li>Verify storefront, checkout and edited pages. Use History to restore the last content release if needed.</li></ol></section>';
+        echo '</details>';
         box('Environment comparison',count($here['code']).' code files · '.count($here['plugins']).' installed plugins · '.count($here['schema']).' tables · '.count($here['settings']).' settings on the source');
         report_plan($p);
         if(!array_filter($p['diff']) && !$p['blocks'])echo '<p>All scanned components match.</p>';
@@ -310,14 +443,14 @@ function safe_recovery($backup){
 }
 function envelope($action,$data) {
     $url=target();
-    if(!in_array($action,['scan','status'],true))$data['sourceScan']=inventory();
+    if(!in_array($action,['scan','status','fingerprint'],true))$data['sourceScan']=inventory();
     if ($action==='preview') {
         foreach($data['package']['rows'] as &$item) {
             $item['content']=$item['excerpt']=$item['title']='';
             $item['meta']=array_intersect_key($item['meta'],['_elementor_template_type'=>1]);
         }
         unset($item,$data['package']['uploads']);
-    } elseif (!in_array($action,['scan','status'],true)) {
+    } elseif (!in_array($action,['scan','status','fingerprint'],true)) {
         // Keep internal development addresses out of portable content.
         $origin=site();
         $uploads=$data['package']['uploads'];
@@ -591,6 +724,11 @@ function accept_message($req,$offline) {
             save($bucket,$seen);
             $data=$msg['data'];
             if (!$offline && $msg['action']==='status')return comparison_status($data['items']??null);
+            if(!$offline && $msg['action']==='fingerprint'){
+                $file=$data['file']??'';
+                $hash=plugin_tree($file);
+                return ['ok'=>true,'tree'=>$hash,'version'=>get_plugins()[$file]['Version']];
+            }
             if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)opt('recovery')];
             check(!opt('recovery'),'Resolve recovery in History first.');
             $here=inventory();
@@ -823,6 +961,7 @@ function apply_release($ticket,$reviewed=false) {
 function operation($input) {
     $action=$input['do']??'';
     $slot='review_'.get_current_user_id();
+    if(in_array($action,['push_git','push_plugin'],true))return queue_job($input);
     if ($action==='target') {
         $url=untrailingslashit(trim($input['target']));
         $parts=wp_parse_url($url);
@@ -857,6 +996,7 @@ function operation($input) {
         return 'Signature verified. Review this release before applying it.';
     }
     if ($action==='preview') {
+        check(!runner() || !busy(runner()),'Wait for the current deployment to finish.');
         forget($slot);
         $ids=array_values(array_unique(array_map('absint',$input['ids']??[])));
         $pkg=build($ids);
@@ -872,6 +1012,7 @@ function operation($input) {
         return 'Compared with the destination. No content has been applied.';
     }
     if ($action==='send') {
+        check(!runner() || !busy(runner()),'Wait for the current deployment to finish.');
         $review=opt($slot);
         check($review && $review['ticket']===$input['ticket'] && $review['expires']>=time() && $review['url']===target(),'Preview again before sending.');
         $pkg=build($review['ids']);
@@ -1027,7 +1168,7 @@ function screen(){
             $bytes=$review['bytes']??0;
             echo '<p>New media · '.esc_html(size_format($bytes,2)).' of 10 MB</p>';
             if ($bytes>MAX_MEDIA) echo '<p>Split this batch or copy large uploads to the destination first.</p>';
-            else {form('send',$tab,$review['ticket']);submit('Send for approval');}
+            else {form('send',$tab,$review['ticket']);submit(runner()?'Push content to '.ucfirst(runner()['stage']).' for approval':'Send for approval');}
             echo '</section>';
         }
         box(match($tab){'changes'=>'Changes to deploy','waiting'=>'Awaiting approval',default=>'All content'},
@@ -1161,6 +1302,15 @@ HTML;
             box('Interrupted update','Review the diagnostic log first. Recovery checks for newer edits before restoring touched content.');
             form('recover',$tab);submit('Recover previous content',true);echo '</section>';
         }
+        if($cfg=runner()){
+            box('Outgoing code and plugin history');
+            $log=$cfg['directory'].'/history.jsonl';
+            if(is_file($log))foreach(array_reverse(array_slice(file($log,FILE_IGNORE_NEW_LINES),-20)) as $line){
+                $entry=json_decode($line,true);
+                if($entry)echo '<p>'.esc_html(gmdate('Y-m-d H:i',$entry['time']).' UTC · '.$entry['status'].' · '.$entry['message']).'</p>';
+            }
+            echo '<p>Plugin backups are server-side. Database recovery requires review to preserve new orders.</p></section>';
+        }
         box('Restore points','The last five incoming content releases are retained. Restore the latest first. Later edits block normal rollback.');
         if (!opt('history')) echo '<p>No releases applied yet.</p>';
         foreach(opt('history') as $i=>$b){
@@ -1178,5 +1328,5 @@ HTML;
         echo '</tbody></table></div>';
         form('clear',$tab);submit('Clear log',false,false);echo '</section>';
     }
-    echo '<p>SiteBridge 2.0 · Use Git for custom code and native installers for plugin and database upgrades.</p></div>';
+    echo '<p>SiteBridge 3.0 · Use Git for custom code and native installers for plugin and database upgrades.</p></div>';
 }
