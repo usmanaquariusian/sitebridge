@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '1.2.0';
+const VER = '2.0.0';
 
 class Notice extends \RuntimeException {}
 function check($ok,$message) {
@@ -89,15 +89,235 @@ function target() {
     check(str_starts_with($url,'https://') && wp_http_validate_url($url) && $url!==site(),'Save a different public HTTPS destination in Connections.');
     return $url;
 }
+
+// Only relative filenames, version strings and fingerprints cross the pairing.
+function code_files() {
+    $roots=['mu-plugins'=>WPMU_PLUGIN_DIR,'themes/'.get_stylesheet()=>get_stylesheet_directory()];
+    $paths=[];
+    foreach ($roots as $key=>$dir) {
+        $names=$dir===WPMU_PLUGIN_DIR ? (glob($dir.'/*.php')?:[]) : [$dir.'/style.css',$dir.'/functions.php'];
+        foreach ($names as $path) if(is_file($path))$paths[$key.'/'.basename($path)]=$path;
+    }
+    $files=[];
+    foreach(apply_filters('sitebridge_code_files',$paths) as $key=>$path){
+        check(is_file($path) && is_readable($path) && filesize($path)<=10485760,'Cannot fingerprint a configured code file.');
+        $bytes=file_get_contents($path);
+        check($bytes!==false,'Code scan failed.');
+        $files[$key]=hash('sha256',str_replace("\r\n","\n",$bytes));
+    }
+    ksort($files);
+    return $files;
+}
+function schema_map(){
+    global $wpdb;
+    $tables=[];
+    $like=$wpdb->esc_like($wpdb->prefix).'%';
+    foreach([
+        'columns'=>'SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE %s ORDER BY TABLE_NAME,ORDINAL_POSITION',
+        'indexes'=>'SELECT TABLE_NAME,INDEX_NAME,NON_UNIQUE,COLUMN_NAME,SUB_PART,INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE %s ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX'
+    ] as $kind=>$sql){
+        $rows=$wpdb->get_results($wpdb->prepare($sql,$like),ARRAY_N);
+        check($rows && !$wpdb->last_error,'Cannot read MySQL table metadata. Check database access.');
+        foreach($rows as $row){
+            $name=substr(array_shift($row),strlen($wpdb->prefix));
+            if($kind==='columns')$row[1]=preg_replace('/^(tinyint|smallint|mediumint|int|bigint)\(\d+\)/i','$1',$row[1]);
+            $tables[$name][$kind][]=$row;
+        }
+    }
+    return array_map(__NAMESPACE__.'\\digest',$tables);
+}
+function inventory(){
+    global $wpdb,$wp_db_version;
+    require_once ABSPATH.'wp-admin/includes/plugin.php';
+    $plugins=$issues=$settings=[];
+    $db=['WordPress'=>(string)get_option('db_version')];
+    if($db['WordPress']!==(string)$wp_db_version)$issues[]='Finish the WordPress database upgrade.';
+    foreach(get_plugins() as $file=>$p){
+        $active=is_plugin_active($file);
+        $plugins[$file]=$p['Version'].($active?' · active':' · inactive');
+        if(!$active)continue;
+        foreach(['RequiresPHP'=>PHP_VERSION,'RequiresWP'=>get_bloginfo('version')] as $field=>$version){
+            if(!empty($p[$field]) && version_compare($version,$p[$field],'<'))$issues[]=$file.' needs '.$field.' '.$p[$field].' or newer.';
+        }
+        $option=['woocommerce/woocommerce.php'=>'woocommerce_db_version','elementor/elementor.php'=>'elementor_version','elementor-pro/elementor-pro.php'=>'elementor_pro_version'][$file]??null;
+        if($option){
+            $db[$option]=(string)get_option($option);
+            if(!$db[$option] || ($option==='woocommerce_db_version'
+                ? (!is_callable(['WC_Install','needs_db_update']) || \WC_Install::needs_db_update())
+                : version_compare($db[$option],$p['Version'],'!=')))$issues[]='Check the native updater for '.$file.'.';
+        }
+    }
+    ksort($plugins);ksort($db);
+    foreach(['permalink_structure','show_on_front','posts_per_page','timezone_string','date_format','time_format','blog_public',
+        'woocommerce_currency','woocommerce_price_num_decimals','woocommerce_calc_taxes','woocommerce_prices_include_tax',
+        'woocommerce_weight_unit','woocommerce_dimension_unit','elementor_css_print_method','elementor_disable_color_schemes',
+        'elementor_disable_typography_schemes','elementor_experiment-container','elementor_experiment-e_nested_elements'] as $name)
+        $settings[$name]=digest(get_option($name,null));
+    $theme=wp_get_theme();
+    $core=['SiteBridge'=>VER,'WordPress'=>get_bloginfo('version'),'Theme'=>get_stylesheet().' '.$theme->get('Version'),
+        'Parent theme'=>get_template().' '.wp_get_theme(get_template())->get('Version')];
+    $runtime=['PHP'=>PHP_VERSION,'Database server'=>$wpdb->db_version()];
+    return compact('core','plugins','runtime','db','issues','settings')+['code'=>code_files(),'schema'=>schema_map()];
+}
+function differences($a,$b,$group){
+    $out=[];
+    foreach(array_unique(array_merge(array_keys($a[$group]),array_keys($b[$group]))) as $key)
+        if(($a[$group][$key]??null)!==($b[$group][$key]??null))$out[$key]=[$a[$group][$key]??'Missing',$b[$group][$key]??'Missing'];
+    return $out;
+}
+function plan($a,$b){
+    check(isset($a['core']['SiteBridge'],$b['core']['SiteBridge']),'Upgrade SiteBridge on both sites and preview again.');
+    $blocks=$review=[];
+    foreach(['code','core','plugins','runtime','db','schema','settings'] as $group)$diff[$group]=differences($a,$b,$group);
+    if($diff['code'])$blocks[]='Deploy the listed custom files first. Wait for the code deployment and its health check to succeed, then scan again.';
+    if($diff['core'])$blocks[]='Match the WordPress, SiteBridge and theme versions before transferring content.';
+    foreach($diff['plugins'] as $name=>[$left,$right]){
+        if(in_array($name,apply_filters('sitebridge_environment_plugins',[],$name,$left,$right),true) ||
+            (!str_ends_with($left,' · active') && !str_ends_with($right,' · active')))$review[]='Review environment or inactive plugin '.$name.'.';
+        else $blocks[]='Match the installed version and activation of '.$name.' using the vendor package. Check dependencies first.';
+    }
+    foreach(['Source'=>$a,'Destination'=>$b] as $label=>$site)foreach($site['issues'] as $issue)$blocks[]=$label.' · '.$issue;
+    if($diff['db'])$blocks[]='Finish native database updates on both sites and compare the version markers again. Never edit version records by hand.';
+    if($diff['schema'])$review[]='Check the listed table structures with the plugin owner before approval. Run required migrations on the destination.';
+    if($diff['settings'])$review[]='Review the listed settings in WordPress. Keep intentional environment differences.';
+    if($diff['runtime'])$review[]='Runtime versions differ. Verify compatibility on the destination.';
+    return compact('blocks','review','diff');
+}
+function preflight($source,$destination){
+    $plan=plan($source,$destination);
+    check(!$plan['blocks'],$plan['blocks'][0]??'Deployment blocked.');
+    return $plan;
+}
+function pending_plan($d){
+    $here=inventory();
+    check(isset($d['sourceScan'],$d['destinationScan']) && $d['destinationScan']===digest($here),'The destination environment changed. Discard and preview again.');
+    return preflight($d['sourceScan'],$here);
+}
+function probe($url){
+    check(str_starts_with($url,site().'/'),'Health check requires a same-site URL.');
+    $response=wp_safe_remote_get(add_query_arg('sbd_check',bin2hex(random_bytes(12)),$url),[
+        'timeout'=>15,'redirection'=>0,'limit_response_size'=>4194304,'headers'=>['Cache-Control'=>'no-cache']]);
+    // WooCommerce redirects visitors with an empty basket to the cart.
+    if(function_exists('wc_get_checkout_url') && $url===wc_get_checkout_url() &&
+        wp_remote_retrieve_response_code($response)===302 && wc_get_cart_url()!==$url &&
+        wp_remote_retrieve_header($response,'location')===wc_get_cart_url()){
+        probe(wc_get_cart_url());
+        return;
+    }
+    $html=wp_remote_retrieve_body($response);
+    check(!is_wp_error($response) && wp_remote_retrieve_response_code($response)===200 &&
+        stripos($html,'</body>')!==false && stripos($html,'wp-die-message')===false,
+        'Public page check failed. Check HTTPS, redirects, server logs and loopback access.');
+}
+function health_pages($entries){
+    $urls=[site().'/'];
+    foreach(array_keys($entries) as $id)if(get_post_type($id)!=='elementor_library' && get_post_status($id)==='publish' && is_post_type_viewable(get_post_type($id))){
+        $url=get_permalink($id);
+        if($url && !in_array($url,$urls,true))$urls[]=$url;
+        if(count($urls)>=3)break;
+    }
+    foreach($urls as $url)probe($url);
+}
+
+function report_plan($p){
+    foreach(['blocks'=>'error','review'=>'warning'] as $key=>$style)if($p[$key]){
+        echo '<div class="notice inline notice-'.$style.'"><p><strong>'.($key==='blocks'?'Content transfer blocked':'Review before approval').'</strong></p>';
+        foreach($p[$key] as $message)echo '<p>'.esc_html($message).'</p>';
+        echo '</div>';
+    }
+    foreach(['code'=>'Custom code','core'=>'WordPress and themes','plugins'=>'Plugins','db'=>'Database versions','schema'=>'Table structures','settings'=>'Settings','runtime'=>'Runtime'] as $key=>$label){
+        $rows=$p['diff'][$key];
+        if(!$rows)continue;
+        echo '<details open><summary><b>'.esc_html($label).' ('.count($rows).')</b></summary><table class="widefat striped"><thead><tr><th>Item</th><th>Source</th><th>Destination</th></tr></thead><tbody>';
+        foreach($rows as $name=>[$left,$right]){
+            echo '<tr><td>'.esc_html($name).'</td>';
+            foreach([$left,$right] as $value){
+                if($value!=='Missing' && in_array($key,['schema','settings','code'],true))$value='Fingerprint '.substr($value,0,10);
+                echo '<td>'.esc_html($value).'</td>';
+            }
+            echo '</tr>';
+        }
+        echo '</tbody></table></details>';
+    }
+}
+function overview($target,$pending,$counts,$warning){
+    if(opt('recovery')){
+        box('Resolve the interrupted release first','Open History and Diagnostics on this site. Further incoming changes are paused.');
+        echo '</section>';
+    }
+    if($pending){
+        box('Incoming release','Check the source and every proposed change before approval.');
+        echo '<a class="button button-primary" href="'.esc_url(admin_url_for('inbox')).'">Review Inbox</a></section>';
+    }
+    if(!$target){
+        box('Receiving site','Review incoming releases in Inbox. Connect an outgoing destination only when this site should also send changes.');
+        echo '</section>';return;
+    }
+    try {
+        $here=inventory();
+        $reply=send('scan',[]);
+        $there=$reply['inventory'];
+        $p=plan($here,$there);
+        if($reply['recovery'])array_unshift($p['blocks'],'Resolve the interrupted release in destination History.');
+        if($reply['pending'])$p['blocks'][]='Review or discard the queued release in the destination Inbox.';
+        if($warning)$p['blocks'][]=$warning;
+        box('Next step',$p['blocks'][0]??($p['review']?'Review the differences below before sending content.':($counts['changes']?'Open Changes and preview a batch.':'No supported content changes detected.')));
+        echo '<p><b>'.(int)$counts['changes'].' content changes · '.(int)$counts['waiting'].' awaiting approval</b></p>';
+        echo '<a class="button" href="'.esc_url(admin_url_for('overview')).'">Scan again</a> <a class="button" href="'.esc_url(admin_url_for('changes')).'">View changes</a></section>';
+        box('Deployment order');
+        echo '<ol><li>Back up destination files and database. Confirm you can restore them outside WordPress.</li>
+        <li>Deploy custom code through Git and wait for the health check. Match required core, theme and plugin versions using their installers.</li>
+        <li>Complete native database upgrades. Review schema and settings differences, then scan again.</li>
+        <li>Preview selected content, send it and approve it in the destination Inbox.</li>
+        <li>Verify storefront, checkout and edited pages. Use History to restore the last content release if needed.</li></ol></section>';
+        box('Environment comparison',count($here['code']).' code files · '.count($here['plugins']).' installed plugins · '.count($here['schema']).' tables · '.count($here['settings']).' settings on the source');
+        report_plan($p);
+        if(!array_filter($p['diff']) && !$p['blocks'])echo '<p>All scanned components match.</p>';
+        echo '<p>File fingerprints compare deployed bytes with local files. Check Git for commit and push status. Table checks cover columns and indexes. Settings and schema comparisons are read-only.</p></section>';
+        box('Installed plugins');
+        echo '<table class="widefat striped"><thead><tr><th>Plugin</th><th>Source</th><th>Destination</th></tr></thead><tbody>';
+        foreach($here['plugins']+$there['plugins'] as $file=>$unused)echo '<tr><td>'.esc_html($file).'</td><td>'.esc_html($here['plugins'][$file]??'Missing').'</td><td>'.esc_html($there['plugins'][$file]??'Missing').'</td></tr>';
+        echo '</tbody></table></section>';
+    }catch(\Throwable $e){
+        box('Scan incomplete','Check the connection and install the same SiteBridge version on both sites. '.problem($e));
+        echo '</section>';
+    }
+}
+
+function safe_recovery($backup){
+    $entries=[];
+    foreach($backup['entries'] as $id=>$entry){
+        clean_post_cache($id);
+        if($entry['before']===null && get_post_status($id)==='trash')continue;
+        $current=record($id);
+        if($entry['before']===$current)continue;
+        check(!wp_check_post_lock($id),'An editor holds a lock. Wait before recovery.');
+        if(isset($entry['after'])){
+            check($entry['after']===digest($current),'New edits detected. Manual recovery required.');
+        }else{
+            // A fatal error can interrupt the write between individual metadata fields.
+            $start=$entry['start']??$entry['before'];
+            $wanted=$entry['wanted']??null;
+            check($start && $wanted,'Incomplete snapshot. Restore from your external backup.');
+            foreach(['type','slug','title','content','excerpt'] as $key)
+                check(in_array($current[$key],[$start[$key],$wanted[$key]],true),'New text detected. Manual recovery required.');
+            foreach(META as $key)
+                check(in_array($current['meta'][$key]??null,[$start['meta'][$key]??null,$wanted['meta'][$key]??null],true),'New metadata detected. Manual recovery required.');
+        }
+        $entries[$id]=$entry;
+    }
+    restore(['entries'=>$entries],true);
+}
 function envelope($action,$data) {
     $url=target();
+    if(!in_array($action,['scan','status'],true))$data['sourceScan']=inventory();
     if ($action==='preview') {
         foreach($data['package']['rows'] as &$item) {
             $item['content']=$item['excerpt']=$item['title']='';
             $item['meta']=array_intersect_key($item['meta'],['_elementor_template_type'=>1]);
         }
         unset($item,$data['package']['uploads']);
-    } elseif ($action!=='status') {
+    } elseif (!in_array($action,['scan','status'],true)) {
         // Keep internal development addresses out of portable content.
         $origin=site();
         $uploads=$data['package']['uploads'];
@@ -125,9 +345,10 @@ function send($action,$data) {
     $code=wp_remote_retrieve_response_code($result);
     $value=json_decode(wp_remote_retrieve_body($result),true);
     if ($code!==200 || !isset($value['ok'])) {
-        $reason=match($code){401,403=>'Check trusted source, public key and server clocks.',413=>'Reduce media size or check the server request limit.',404=>'Check the destination URL and plugin activation.',default=>'Check destination diagnostics and pending changes.'};
+        $reason=match($code){409=>'Open Overview and re-scan. Check destination Diagnostics for conflicts or pending updates.',401,403=>'Check trusted source, public key and server clocks.',413=>'Reduce media size or check the server request limit.',404=>'Check the destination URL and plugin activation.',default=>'Check destination diagnostics and pending changes.'};
         throw new Notice("Destination returned HTTP $code. $reason");
     }
+    if($action==='preview')$value['state']['environment']=$value['environment'];
     return $value;
 }
 function authorized($req) {
@@ -370,6 +591,16 @@ function accept_message($req,$offline) {
             save($bucket,$seen);
             $data=$msg['data'];
             if (!$offline && $msg['action']==='status')return comparison_status($data['items']??null);
+            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)opt('recovery')];
+            check(!opt('recovery'),'Resolve recovery in History first.');
+            $here=inventory();
+            preflight($data['sourceScan']??[],$here);
+            $data['destinationScan']=digest($here);
+            $environment=digest([$data['sourceScan'],$here]);
+            if(!$offline && $msg['action']!=='preview'){
+                check(($data['state']['environment']??null)===$environment,'Environment changed since preview.');
+                unset($data['state']['environment']);
+            }
             $state=inspect($data['package']);
             $total=0;
             foreach($data['package']['media'] as $i=>$asset) {
@@ -385,9 +616,10 @@ function accept_message($req,$offline) {
                 unset($decoded);
                 check($total<=MAX_MEDIA,'Over 10 MB of new media. Split the transfer.');
             }
-            if ($msg['action']==='preview') {global $wpdb;return ['ok'=>true,'state'=>$state,'runtime'=>[PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]];}
+            if ($msg['action']==='preview') {global $wpdb;return ['ok'=>true,'state'=>$state,'environment'=>$environment,'runtime'=>[PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]];}
             if (!$offline && $msg['action']==='validate') {
                 check($state===$data['state'],'Destination changed.');
+                health_pages(array_fill_keys(array_filter(array_column($state['items'],'id')),true));
                 foreach($data['package']['media'] as $i=>$a) if (!$state['files'][$i]) validate_file($a);
                 return ['ok'=>true];
             }
@@ -512,6 +744,7 @@ function purge() {
 function restore($backup,$failure=false) {
     foreach($backup['entries'] as $id=>$entry){
         check(current_user_can('edit_post',$id),'You cannot restore this item.');
+        check(!wp_check_post_lock($id),'An editor holds a lock. Wait before recovery.');
         if(!$failure) check(digest(record($id))===$entry['after'],'Newer edits detected. Restore would overwrite them.');
     }
     foreach(array_reverse($backup['entries'],true) as $id=>$entry){
@@ -521,9 +754,11 @@ function restore($backup,$failure=false) {
     }
     purge();
 }
-function apply_release($ticket) {
+function apply_release($ticket,$reviewed=false) {
     $d=opt('pending');
     check((opt('trust')['host']??'')===site() && $d && hash_equals($d['ticket'],$ticket) && $d['expires']>=time() && ($d['source']=== (opt('trust')['from']??'')),'Release expired or disconnected.');
+    $plan=pending_plan($d);
+    check(!$plan['review'] || $reviewed,'Review environment differences first.');
     $pkg=$d['package'];
     check(inspect($pkg)===$d['state'],'Content changed after preview. Discard and preview again.');
     $backup=['date'=>gmdate('Y-m-d H:i:s'),'entries'=>[],'site'=>site()];
@@ -536,30 +771,45 @@ function apply_release($ticket) {
             $backup['entries'][$id]=['before'=>record($id)];
         } else check(current_user_can(get_post_type_object($r['type'])->cap->create_posts),'Cannot create drafts.');
     }
+    health_pages($backup['entries']);
+    pending_plan($d);
+    check(inspect($pkg)===$d['state'],'Destination changed during health checks. Preview again.');
     $map=import_media($pkg);
-    save('recovery',$backup);
     $touched=[];
     try {
         foreach($pkg['rows'] as $i=>$row) {
             $r=adjusted($row,$pkg,$d['source'],$map);
             $id=$d['state']['items'][$i]['id'];
-            if (!$id) {
+            if($id){
+                clean_post_cache($id);
+                check(!wp_check_post_lock($id) && digest(record($id))===$d['state']['items'][$i]['hash'],'Concurrent edit detected. Preview again.');
+            }else{
+                check(!locate($r),'A matching draft appeared. Preview again.');
                 $id=wp_insert_post(wp_slash(['post_type'=>$r['type'],'post_status'=>'draft','post_name'=>$r['slug'],'post_title'=>$r['title']]),true);
                 check(!is_wp_error($id) && $id,'Draft creation failed.');
-                $backup['entries'][$id]=['before'=>null];
-                save('recovery',$backup);
+                $backup['entries'][$id]=['before'=>null,'start'=>record($id)];
             }
-            $touched[$id]=$backup['entries'][$id];
+            $touched[$id]=$backup['entries'][$id]+['wanted'=>$r];
+            save('recovery',['site'=>site(),'entries'=>$touched]);
             write_row($id,$r);
-            $backup['entries'][$id]['after']=digest(record($id));
+            unset($backup['entries'][$id]['start']);
+            $touched[$id]=$backup['entries'][$id]+['after'=>digest(record($id))];
+            $backup['entries'][$id]=$touched[$id];
+            save('recovery',['site'=>site(),'entries'=>$touched]);
         }
         purge();
+        health_pages($touched);
         $history=opt('history');
         array_unshift($history,$backup);
         save('history',array_slice($history,0,5));
     } catch(\Throwable $e) {
         problem($e);
-        restore(['entries'=>$touched],true);
+        try {
+            safe_recovery(['entries'=>$touched]);
+        }catch(\Throwable $recoveryError){
+            problem($recoveryError);
+            throw new Notice('Automatic recovery stopped. Check History and Diagnostics before retrying.');
+        }
         forget('recovery');
         throw new Notice('Deployment failed. Reverted touched content. See Diagnostics.');
     }
@@ -610,6 +860,9 @@ function operation($input) {
         forget($slot);
         $ids=array_values(array_unique(array_map('absint',$input['ids']??[])));
         $pkg=build($ids);
+        $scan=send('scan',[]);
+        check(empty($scan['recovery']) && empty($scan['pending']),'Check destination History and Inbox before another transfer.');
+        preflight(inventory(),$scan['inventory']);
         $state=send('preview',['package'=>$pkg])['state'];
         check(count($state['files'])===count($pkg['media']) && count($state['items'])===count($ids),'Unexpected preview.');
         $bytes=0;
@@ -650,12 +903,12 @@ function operation($input) {
     if ($action==='recover') {
         $backup=opt('recovery');
         check($backup && $backup['site']===site(),'No recovery copy.');
-        restore($backup,true); forget('recovery'); event('Recovered interrupted deployment.');
+        safe_recovery($backup); forget('recovery'); event('Recovered interrupted deployment.');
         return 'Recovered the saved content.';
     }
     check(!opt('recovery'),'Resolve the interrupted deployment in History first.');
     if ($action==='apply') {
-        apply_release($input['ticket']);
+        apply_release($input['ticket'],!empty($input['reviewed']));
         return 'Release applied. Check the updated pages and publish any new drafts.';
     }
     if ($action==='restore'){
@@ -724,15 +977,16 @@ function screen(){
     if(!admin_ok())wp_die('Access denied.',403);
     diagnostics();
     global $wpdb;
-    $tabs=['changes'=>'Changes','send'=>'All content','waiting'=>'Awaiting approval','inbox'=>'Inbox','history'=>'History','connections'=>'Connections','log'=>'Diagnostics'];
-    $tab=sanitize_key($_GET['tab']??'changes');
+    $tabs=['overview'=>'Overview','changes'=>'Changes','send'=>'All content','waiting'=>'Awaiting approval','inbox'=>'Inbox','history'=>'History','connections'=>'Connections','log'=>'Diagnostics'];
+    $tab=sanitize_key($_GET['tab']??'overview');
     if(!isset($tabs[$tab]))$tab='changes';
     $pending=opt('pending');
     if ($pending)$tabs['inbox'].=' (1)';
     $target=opt('target','');
     $trust=opt('trust');
     $catalog=[];$warning='';
-    if($target && in_array($tab,['changes','send','waiting'],true)) {
+    $counts=[];
+    if($target && in_array($tab,['overview','changes','send','waiting'],true)) {
         [$catalog,$counts,$warning]=change_list($target);
         foreach($counts as $key=>$total)$tabs[$key].=' ('.$total.')';
     }
@@ -744,7 +998,8 @@ function screen(){
     echo '</nav>';
     $flash='sbd_flash_'.get_current_user_id();
     if($f=get_transient($flash)){delete_transient($flash);echo '<div class="notice inline notice-'.($f[1]?'error':'success').'"><p>'.esc_html($f[0]).'</p></div>';}
-    if ($tab==='connections') {
+    if($tab==='overview')overview($target,$pending,$counts,$warning);
+    elseif ($tab==='connections') {
         box('1 · Send from this site','On the destination, enter this site address and public key under Trusted source. Verify both before trusting. Never share WordPress salts or private credentials.');
         try { echo '<p><code>'.esc_html(site()).'</code></p><p><code>'.esc_html(identity()).'</code></p>'; }
         catch(\Throwable $e){echo esc_html(problem($e));}
@@ -872,6 +1127,8 @@ HTML;
             echo '<p>From '.esc_html($pending['source']).' · Expires '.esc_html(gmdate('Y-m-d H:i',$pending['expires'])).' UTC</p>';
             $valid=$pending['expires']>=time();
             try {
+                $plan=pending_plan($pending);
+                report_plan($plan);
                 $valid=$valid && inspect($pending['package'])===$pending['state'];
                 foreach($pending['package']['rows'] as $i=>$r) {
                     $id=$pending['state']['items'][$i]['id'];
@@ -889,14 +1146,19 @@ HTML;
                 }
                 foreach($pending['package']['media'] as $i=>$a)if(!$pending['state']['files'][$i])echo '<p>New upload · '.esc_html($a['name']).'</p>';
             }catch(\Throwable $e){$valid=false;echo esc_html(problem($e));}
-            if($valid){form('apply',$tab,$pending['ticket']);submit('Back up and apply',true);}
+            if($valid){
+                form('apply',$tab,$pending['ticket']);
+                if($plan['review'])echo '<p><label><input type="checkbox" required name="reviewed" value="1"> I reviewed the environment differences and confirmed required migrations are complete.</label></p>';
+                echo '<p>Keep an external backup. SiteBridge snapshots supported content and tests the homepage and up to two published pages before and after saving.</p>';
+                submit('Back up and apply',true);
+            }
             else echo '<p>Expired or conflicting release. Discard and preview again.</p>';
             form('discard',$tab,$pending['ticket']);submit('Discard',false,false);
         }
         echo '</section>';
     } elseif ($tab==='history') {
         if(opt('recovery')){
-            box('Interrupted update','Review the diagnostic log first. Recovery overwrites selected content with its saved version.');
+            box('Interrupted update','Review the diagnostic log first. Recovery checks for newer edits before restoring touched content.');
             form('recover',$tab);submit('Recover previous content',true);echo '</section>';
         }
         box('Restore points','The last five incoming content releases are retained. Restore the latest first. Later edits block normal rollback.');
@@ -916,5 +1178,5 @@ HTML;
         echo '</tbody></table></div>';
         form('clear',$tab);submit('Clear log',false,false);echo '</section>';
     }
-    echo '<p>SiteBridge · Content only. Use your code pipeline for themes, plugins and database schema changes.</p></div>';
+    echo '<p>SiteBridge 2.0 · Use Git for custom code and native installers for plugin and database upgrades.</p></div>';
 }
