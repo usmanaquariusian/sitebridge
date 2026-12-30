@@ -1,0 +1,182 @@
+<?php
+if (PHP_SAPI!=='cli')exit;
+use SiteBridge\Deploy as D;
+[$script,$mode,$base,$source,$dest]=$argv;
+if(!preg_match('/^sbt_[a-f0-9]{12}$/D',$base))exit(2);
+$local=$mode==='source';
+$db=$base.($local?'_a':'_b');
+$root=sys_get_temp_dir().'/'.$db;
+if(!is_dir($root))mkdir($root);
+define('WP_CONTENT_DIR',$root);
+define('ABSPATH',rtrim(str_replace('\\','/',$source),'/').'/');
+define('WP_ENVIRONMENT_TYPE','staging');
+define('DB_NAME',$db);
+define('DB_USER',getenv('SB_TEST_USER'));
+define('DB_PASSWORD',getenv('SB_TEST_PASSWORD')?:'');
+define('DB_HOST','localhost');
+define('DB_CHARSET','utf8mb4');
+define('DB_COLLATE','');
+define('WP_INSTALLING',true);
+define('DISABLE_WP_CRON',true);
+define('WP_DEBUG',true);
+define('WP_DEBUG_DISPLAY',false);
+$url=$local?'https://local.test':'https://staging.test';
+$_SERVER['HTTP_HOST']=substr($url,8);
+$_SERVER['HTTPS']='on';
+$_SERVER['REQUEST_URI']='/';
+$_SERVER['SERVER_PROTOCOL']='HTTP/1.1';
+$_SERVER['SERVER_PORT']=443;
+$_SERVER['SERVER_NAME']=$_SERVER['HTTP_HOST'];
+$_SERVER['REQUEST_METHOD']='GET';
+$table_prefix='wp_';
+$GLOBALS['wp_filter']['pre_wp_mail'][1][]=['function'=>static fn()=>true,'accepted_args'=>0];
+$GLOBALS['wp_filter']['pre_http_request'][1][]=['function'=>static fn()=>new WP_Error('offline'),'accepted_args'=>0];
+foreach(['themes/twentytwentyfive','plugins','uploads','mu-plugins'] as $d)if(!is_dir("$root/$d"))mkdir("$root/$d",0777,true);
+$style="$root/themes/twentytwentyfive/style.css";
+if(!file_exists($style)){
+ file_put_contents($style,"/* Theme Name: Test */\n");file_put_contents(dirname($style).'/index.php','<?php');
+}
+require ABSPATH.'wp-settings.php';
+require_once ABSPATH.'wp-admin/includes/upgrade.php';
+require $dest.'/plugin/sitebridge-deployment-manager.php';
+function expect5($v,$why){if(!$v)throw new Exception($why);}
+function blocked5($cb,$message){
+ try{$cb();}catch(Throwable $e){echo 'Rejected '.$e->getMessage()."\n";if(str_contains($e->getMessage(),$message))return;throw $e;}
+ throw new Exception('Did not reject '.$message);
+}
+if(in_array($mode,['source','target'])){
+ wp_install('Demo','sbdemo','demo@example.test',false,'',bin2hex(random_bytes(22)));
+ update_option('home',$url);update_option('siteurl',$url);
+ update_option('stylesheet','twentytwentyfive');update_option('template','twentytwentyfive');
+ update_option('active_plugins',['sitebridge-deployment-manager/sitebridge-deployment-manager.php']);
+}
+wp_installing(false);
+wp_cache_flush();
+wp_set_current_user(1);
+$bad=false;
+add_filter('pre_http_request',function($v,$args,$url)use(&$bad){
+ if(str_contains($url,'sbd_check'))return ['response'=>['code'=>$bad?500:200],'body'=>'<body>Site</body>'];
+ return $v;
+},5,3);
+$key=hash('sha256',$base);
+$path=sys_get_temp_dir().'/'.$base.'.sbc';
+try{
+ D\copy_access();
+ if($local){
+  update_option('sbd_seed','fake');
+  update_option('example_nested',['test'=>serialize(['path'=>$url.'/page'])]);
+  $wpdb->query("CREATE TABLE wp_sample (id int PRIMARY KEY, rawdata longblob) ENGINE=InnoDB");
+  $wpdb->query("INSERT INTO wp_sample VALUES(5,UNHEX('00FF40'))");
+  wp_insert_post(['post_title'=>'Local demo','post_type'=>'page','post_status'=>'publish','post_content'=>$url.'/wp-content/uploads/test.jpg']);
+  file_put_contents($root.'/uploads/test.jpg',random_bytes(1300000));
+  $f=fopen($path,'wb');D\copy_export($f,$key);fclose($f);echo 'export ok '.filesize($path)."\n";
+ }elseif($mode==='target'){
+
+  D\copy_fresh();echo "fresh install ok\n";
+  foreach(['overview','copy','github','history','connections','changes','setup'] as $tab){
+   $_GET['tab']=$tab;ob_start();D\screen();$view=ob_get_clean();
+   expect5(str_contains($view,'SiteBridge'),'screen '.$tab);
+   if(getenv('SB_TEST_VIEWS') && in_array($tab,['copy','overview','github']))file_put_contents(sys_get_temp_dir().'/sbd5-'.$tab.'.html',preg_replace('/[a-f0-9]{64}/','samplekey',$view));
+  }
+  echo "screens ok\n";
+ }elseif($mode==='restore'){
+  $run=static fn()=>D\copy_import(fopen($path,'rb'),$key);
+  blocked5(fn()=>D\copy_import(fopen($path,'rb'),str_repeat('0',64)),'Wrong backup key');
+  $test=tmpfile();fwrite($test,substr(file_get_contents($path),0,-18));rewind($test);
+  blocked5(fn()=>D\copy_import($test,$key),'Incomplete backup');
+  expect5(!file_exists($root.'/uploads/test.jpg'),'partial file');
+  $bad=true;
+  blocked5($run,'Public page check failed');
+  expect5(!file_exists($root.'/uploads/test.jpg') && !get_option('example_nested'),'restore rollback');
+  $bad=false;
+  $bytes=file_get_contents($path);$id='';
+  for($i=0;$i<strlen($bytes);$i+=524288){
+   $id=D\copy_part($id,$i,strlen($bytes),substr($bytes,$i,524288));
+   if(!$i)blocked5(fn()=>D\copy_part($id,5,strlen($bytes),'bad'),'Interrupted upload');
+  }
+  echo D\copy_finish($id,$key)."\n";
+  expect5(!file_exists(D\copy_part_path($id)),'chunk cleanup');
+ }elseif($mode==='verify'){
+  expect5(get_option('home')===$url && !get_option('sbd_seed'),'identity');
+  expect5(unserialize(get_option('example_nested')['test'])['path']===$url.'/page','serialized');
+  expect5($wpdb->get_var('SELECT HEX(rawdata) FROM wp_sample')==='00FF40','binary');
+  expect5(filesize($root.'/uploads/test.jpg')===1300000,'media');
+  blocked5(fn()=>D\copy_fresh(),'clean installation');
+  echo "database, files, URLs and identity OK\n";
+ $original=file_get_contents($style);
+ $remote=$original;
+ $readOnly=false;
+ $head=str_repeat('a',40);
+ $opts=['private_key_bits'=>2048,'private_key_type'=>OPENSSL_KEYTYPE_RSA];
+ if(getenv('OPENSSL_CONF'))$opts['config']=getenv('OPENSSL_CONF');
+ $ssl=openssl_pkey_new($opts);
+ expect5($ssl && openssl_pkey_export($ssl,$pem,null,$opts),'test key');
+ add_filter('pre_http_request',function($pre,$args,$url)use($pem,&$head,&$remote,&$readOnly){
+  if(!str_starts_with($url,'https://api.github.com/'))return $pre;
+  $path=parse_url($url,PHP_URL_PATH);
+  $payload=json_decode($args['body']??'',true);
+  $sha=sha1('blob '.strlen($remote)."\0".$remote);
+  $data=match(true){
+    str_contains($path,'/app-manifests/')=>['id'=>123,'slug'=>'sb-test','permissions'=>['metadata'=>'read','contents'=>$readOnly?'read':'write','actions'=>'read'],'pem'=>$pem],
+    $path==='/app/installations'=>[['id'=>33,'repository_selection'=>'selected']],
+    $path==='/installation/repositories'=>['total_count'=>1,'repositories'=>[['id'=>456,'full_name'=>'example/repo','private'=>true]]],
+    str_ends_with($path,'/access_tokens')=>['token'=>'fixture'],
+    str_ends_with($path,'/git/trees') && isset($payload['tree'][0]['content'])=>['sha'=>str_repeat('e',40)],
+    str_ends_with($path,'/git/commits')=>['sha'=>str_repeat('c',40)],
+    str_ends_with($path,'/git/refs/heads/staging') && $payload['force']===false=>['object'=>['sha'=>$head=$payload['sha']]],
+    str_contains($path,'/git/ref/heads/')=>['ref'=>'refs/heads/'.basename($path),'object'=>['sha'=>$head]],
+    str_contains($path,'/git/commits/')=>['tree'=>['sha'=>str_repeat('b',40)]],
+    str_contains($path,'/git/trees/')=>['tree'=>[['type'=>'blob','mode'=>'100644','path'=>'wp-content/themes/twentytwentyfive/style.css','sha'=>$sha]]],
+    str_ends_with($path,'/git/blobs/'.$sha)=>['encoding'=>'base64','content'=>base64_encode($remote)],
+    default=>throw new Exception('Unexpected HTTP '.$path)
+  };
+  return ['response'=>['code'=>200],'body'=>D\json($data)];
+ },10,3);
+ ob_start();D\gh_manifest();$html=ob_get_clean();preg_match('/state=([a-f0-9]+)/',$html,$m);
+ D\gh_convert($m[1],'codecode1234');
+ $repo=D\gh_discover();
+ echo D\operation(['do'=>'manual_pair','role'=>'local','ticket'=>D\digest($repo),'confirm'=>1])."\n";
+ file_put_contents($style,$original.'body{margin:0}');
+ $c=D\gh_config();
+ $p=D\gh_preview($c,'fixture');
+ echo D\operation(['do'=>'gh_push','ticket'=>D\digest([$c,$p]),'confirm'=>1])."\n";
+ expect5($head===str_repeat('c',40),'manual staging push');
+ file_put_contents($style,$original);
+ foreach(['staging','production'] as $role){
+  D\forget('manual');
+  if($role==='production'){
+   D\forget('gh_app');$readOnly=true;
+   ob_start();D\gh_manifest(true);$html=ob_get_clean();preg_match('/state=([a-f0-9]+)/',$html,$m);
+   D\gh_convert($m[1],'codecode1234');
+   blocked5(fn()=>D\gh_token(33,456,true),'read-only access');
+  }
+  $remote=$original;
+  echo D\operation(['do'=>'manual_pair','role'=>$role,'ticket'=>D\digest($repo),'confirm'=>1])."\n";
+  $remote.="body{color:green;}\n";$head=sha1($role);
+  $c=D\manual_config();$p=D\pull_preview($c,'fixture');
+  expect5(count($p['changed'])===1,'diff');
+  $_GET['tab']='github';ob_start();D\screen();$screen=ob_get_clean();
+  expect5(str_contains($screen,'Pull to '.ucfirst($role)),'pull UI');
+  $input=['do'=>'pull_apply','confirm'=>1,'ticket'=>D\digest([$c,$p])];
+  if($role==='production')blocked5(fn()=>D\operation($input),'Type production');
+  $input['production']='production';
+  file_put_contents($style,'local edit');
+  blocked5(fn()=>D\operation($input),'Files or branch changed');
+  file_put_contents($style,$original);
+  $counter=0;
+  $fail=function($r,$args,$url)use(&$counter){
+    if(str_contains($url,'sbd_check') && ++$counter===2)return ['response'=>['code'=>500],'body'=>'bad'];
+    return $r;
+  };
+  add_filter('pre_http_request',$fail,20,3);
+  blocked5(fn()=>D\operation($input),'Public page check failed');
+  remove_filter('pre_http_request',$fail,20);
+  expect5(file_get_contents($style)===$original && !D\opt('pull_journal'),'file rollback');
+  echo D\operation($input)."\n";
+  expect5(file_get_contents($style)===$remote,'pull');
+  echo D\operation(['do'=>'pull_undo','confirm'=>1,'ticket'=>D\digest(D\opt('pull_backup'))])."\n";
+  expect5(file_get_contents($style)===$original,'undo');
+ }
+
+ }
+}catch(Throwable $e){echo get_class($e).' '.$e->getMessage().' '.$e->getFile().' '.$e->getLine()."\n".$e->getTraceAsString()."\n";exit(1);}

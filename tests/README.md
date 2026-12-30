@@ -1,0 +1,13 @@
+# Disposable integration check
+
+Run only on a dedicated local test server. The CLI fixture installs two throwaway WordPress sites. It creates temporary content under the system temp directory, simulates web requests, generates an ephemeral GitHub signing key and exercises file and database changes. It uses mocked GitHub and health responses. It does not authorize a real app or prove production delivery.
+
+1. Supply WordPress core, PHP CLI with mysqli, OpenSSL, Sodium and zlib, and local MySQL. Use a dedicated database account with privileges limited to two empty test databases. Export SB_TEST_USER and SB_TEST_PASSWORD for the process. On Windows set OPENSSL_CONF to your OpenSSL configuration path if needed.
+2. Pick a random base name of the form sbt_ followed by 12 lower-case hexadecimal characters. Create empty databases by appending _a and _b to that name. Do not reuse existing databases or directories.
+3. For each mode in order (source, target, restore, verify), run the following from the repository root, replacing the three placeholder arguments.
+
+```text
+php tests/integration.php MODE RANDOM_BASE /absolute/path/to/wordpress /absolute/path/to/sitebridge
+```
+
+4. Require a zero exit code for each invocation. Confirm the fixture rejects incorrect keys, interrupted uploads, occupied destinations, unapproved production pulls, unhealthy sites and changed files. Inspect the restored data and file rollback results. Remove only these throwaway databases and the matching temporary directories and .sbc file afterwards.

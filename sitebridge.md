@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**Standalone version 4.1.0 · Private development**
+**5.0.0 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -8,9 +8,17 @@ The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](reco
 
 The standalone edition handles selected WordPress content and media, environment comparisons, GitHub App authorization, code review and push, staging checks, workflow generation, health checks and guarded rollback. It has been exercised with Twenty Twenty-Five without Elementor or WooCommerce. App creation and staging delivery were verified using a separate private integration site. Workflow proposals, promotion and reversal used simulated GitHub responses. An end-to-end clean installation of the generic receiver and production promotion still need verification.
 
-Open work includes initial migration, simpler hosting setup, true pull with conflict resolution, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
+Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.0.0 test build · 2026-12-30 · feature/site-copy-and-pull
+
+- Added Home, Site copy, Content, GitHub, Recovery and Advanced navigation. Standard content review and the separate Actions pipeline remain available.
+- Added encrypted single-site backup and fresh staging restore, URL mapping, separate identity, chunked uploads, shadow tables, collision checks and caught-error recovery. This is a first-copy tool. It includes sensitive site data. Do not enable live integrations on the clone.
+- Added manual delivery roles, refresh-time updates, pinned commits, file conflict checks, restore points and read-only production app registration. No site is switched automatically. See the workflow guide for required permissions and safeguards.
+- Tested on disposable WordPress 7.2 installations with PHP 8.5 and MySQL 8.4. Verified a custom binary table, nested URL replacement, multi-block upload, wrong key, truncation, offset mismatch, occupied destination, simulated failed health checks and restoration. Tested manual staging and production file replacement and undo using mock GitHub replies. Rechecked the previous advanced workflow mocks. Reviewed desktop and mobile views with WordPress CSS.
+- Remaining checks include real separate GitHub installations, browser-to-server restore under a representative Docker host, a full store dataset, interruption recovery, PHP/database matrix, independent security and directory review. No existing customer site or live GitHub app was migrated. Keep v4.1.0 as stable.
 
 ### Unreleased · 2026-12-30
 

@@ -10,7 +10,10 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '4.1.0';
+const VER = '5.0.0';
+require_once __DIR__.'/copy.php';
+require_once __DIR__.'/pull.php';
+require_once __DIR__.'/workspace.php';
 
 class Notice extends \RuntimeException {}
 function check($ok,$message) {
@@ -313,30 +316,32 @@ function gh_jwt(){
     sodium_memzero($pem);
     return $body.'.'.gh_b64($signature);
 }
-function gh_manifest(){
+function gh_manifest($readonly=false){
     gh_ready();
     $state=bin2hex(random_bytes(32));
     $name='SiteBridge-'.substr($state,0,10);
     $manifest=['name'=>$name,'url'=>site().'/','public'=>false,'redirect_url'=>admin_url('index.php'),
         'setup_url'=>admin_url_for('github'),
-        'default_permissions'=>['contents'=>'write','actions'=>'read','metadata'=>'read']];
-    set_transient('sbd_gh_'.get_current_user_id().'_'.hash('sha256',$state),digest([site(),wp_get_session_token()]),15*MINUTE_IN_SECONDS);
+        'default_permissions'=>['contents'=>$readonly?'read':'write','actions'=>'read','metadata'=>'read']];
+    set_transient('sbd_gh_'.get_current_user_id().'_'.hash('sha256',$state),digest([site(),wp_get_session_token(),$readonly]),15*MINUTE_IN_SECONDS);
     echo '<form action="'.esc_url('https://github.com/settings/apps/new?state='.$state).'" method="post" target="_self">
         <input type="hidden" name="manifest" value="'.esc_attr(json($manifest)).'">
-        <button class="button button-primary">Connect GitHub</button></form>';
+        <button class="button button-primary">'.($readonly?'Connect production · read only':'Connect local or staging').'</button></form>';
 }
 function gh_convert($state,$code){
     gh_ready();
     check(!opt('gh_app') && preg_match('/^[a-f0-9]{64}$/D',$state) && preg_match('/^[a-zA-Z0-9_-]{8,256}$/D',$code),'Invalid GitHub authorization. Start again.');
     $slot='sbd_gh_'.get_current_user_id().'_'.hash('sha256',$state);
-    check(hash_equals(digest([site(),wp_get_session_token()]),(string)get_transient($slot)) && delete_transient($slot),'This link expired or belongs to another session.');
+    $stored=(string)get_transient($slot);
+    $readonly=hash_equals(digest([site(),wp_get_session_token(),true]),$stored);
+    check(($readonly || hash_equals(digest([site(),wp_get_session_token(),false]),$stored)) && delete_transient($slot),'This link expired or belongs to another session.');
     $data=gh_request('POST','/app-manifests/'.$code.'/conversions');
     check(!empty($data['id']) && preg_match('/^[a-z0-9-]+$/D',$data['slug']??'') && !empty($data['pem']) &&
-        empty($data['public']) && ($data['permissions']['contents']??'')==='write' &&
+        empty($data['public']) && ($data['permissions']['contents']??'')===($readonly?'read':'write') &&
         ($data['permissions']['actions']??'')==='read' && !array_diff(array_keys($data['permissions']),['actions','contents','metadata']),
         'Unexpected app permissions. Check your app on GitHub and try again.');
     check(openssl_pkey_get_private($data['pem'])!==false,'GitHub returned an invalid key.');
-    save('gh_app',['id'=>(int)$data['id'],'site'=>site(),'slug'=>$data['slug'],'cipher'=>gh_wrap($data['pem'])]);
+    save('gh_app',['readonly'=>$readonly,'id'=>(int)$data['id'],'site'=>site(),'slug'=>$data['slug'],'cipher'=>gh_wrap($data['pem'])]);
     event('GitHub App registered. Select a single repository on GitHub.');
     return 'https://github.com/apps/'.$data['slug'].'/installations/new';
 }
@@ -355,6 +360,7 @@ add_action('admin_init',static function(){
     }
 });
 function gh_token($installation,$repo=0,$write=false,$setup=false){
+    check(!$write || empty(opt('gh_app')['readonly']),'This app has read-only access.');
     $body=['permissions'=>['contents'=>$write?'write':'read','actions'=>'read']];
     if($setup)$body['permissions']['workflows']='write';
     if($repo)$body['repository_ids']=[(int)$repo];
@@ -375,6 +381,8 @@ function gh_discover(){
 }
 
 function gh_config(){
+    $m=manual_config();
+    if($m)return $m['role']==='production' || $m['target']!==opt('target','') ? [] : $m;
     $c=opt('gh_config');
     return $c && $c['site']===site() && $c['target']===opt('target','') ? $c : [];
 }
@@ -391,6 +399,10 @@ function gh_tip($c,$token,$branch){
     return gh_oid($ref['object']['sha']??null);
 }
 function gh_run($c,$token,$branch,$sha){
+    if(isset($c['role'])){
+        $verified=$branch==='staging' && $c['role']==='staging' && ($c['head']??null)===$sha;
+        return ['status'=>$verified?'success':'Review on receiver','url'=>'https://github.com/'.$c['name'].'/commit/'.$sha];
+    }
     $r=gh_api($c,$token,'GET','/actions/workflows/'.rawurlencode($c[$branch.'_workflow']).'/runs?branch='.$branch.'&event=push&head_sha='.$sha.'&per_page=1');
     $run=$r['workflow_runs'][0]??[];
     if(!$run)return ['status'=>'No matching push run','url'=>'https://github.com/'.$c['name'].'/actions'];
@@ -471,6 +483,7 @@ function gh_commit($c,$token,$head,$base,$tree,$label,$count){
     $ref=gh_api($c,$token,'PATCH','/git/refs/heads/'.$c['stage'],['sha'=>$new,'force'=>false]);
     check(($ref['object']['sha']??null)===$new,'Verify the branch on GitHub before retrying.');
     gh_receipt($c,$head,$base,$new,$label,$count);
+    if(isset($c['role']))return 'Pushed '.substr($new,0,10).'. Open GitHub on the receiving site to review and pull.';
     return 'Submitted '.substr($new,0,10).' to '.$c['stage'].'. Check Actions for the deployment result.';
 }
 
@@ -582,37 +595,23 @@ function setup_page(){
     box('4 · Test on staging','Merging the reviewed workflow into the release branch can deploy it immediately. Ensure the workflow is registered on the default branch too. Connect the repository in GitHub, then test a small change and verify the Actions run and the site.');
     echo '<p>For production, repeat from staging with a separate app and environment. Promote only after the staging run succeeds. Approve content separately in each receiving Inbox. Use History on the sender for code and on the receiver for content.</p></section>';
 }
-function release_dashboard($target,$pending,$counts,$warning){
-    $c=gh_allowed()?gh_config():[];
-    $label=$c?ucfirst($c['stage']):'';
-    $link=static function($tab,$text,$icon,$primary=false,$hash=''){
-        echo '<a class="button '.($primary?'button-primary':'').'" href="'.esc_url(admin_url_for($tab).$hash).'"><span aria-hidden="true" class="dashicons dashicons-'.$icon.'"></span>'.esc_html($text).'</a> ';
-    };
-    echo '<div class="sb-grid"><section><small>01 &nbsp; / &nbsp; CODE</small><h2>'.esc_html($c?'Push to '.$label:'Set up code releases').'</h2><p>'.esc_html($c?$c['name'].' · '.$c['stage']:'Connect a repository and its deployment workflow.').'</p>';
-    if($c)$link('overview','Review code','upload',true,'#sb-code');
-    else $link('setup','Start setup','admin-settings',true);
-    echo '</section><section><small>02 &nbsp; / &nbsp; CONTENT</small><h2>'.esc_html($pending?'Incoming release':($target?($warning?'Check connection':(int)($counts['changes']??0).' changes'):'WordPress records')).'</h2><p>Send selected pages and posts for approval. Orders and customers stay put.</p>';
-    if($pending)$link('inbox','Review incoming','download',true);
-    elseif($target)$link('changes','Review & send','database',true);
-    else $link('connections','Pair sites','admin-links');
-    echo '</section><section><small>03 &nbsp; / &nbsp; RECOVERY</small><h2>Roll back</h2><p>Restore code here on the sender or approved content on the receiving site.</p>';
-    $link('history','Rollback history','undo');
-    echo '</section></div><div class="sb-tools">';
-    $link('overview','Refresh status','update');
-    $link('setup','Setup guide','welcome-learn-more');
-    echo '<span>Deploy code first. Verify the site before sending content.</span></div><div id="sb-code"></div>';
-}
 function gh_execute($input){
     gh_ready();
     $action=$input['do'];
-    if($action==='gh_propose')return workflow_propose($input);
+    if($action==='gh_propose'){
+        check(!manual_config(),'Keep automatic workflows separate from manual pulls.');
+        return workflow_propose($input);
+    }
     if($action==='gh_disconnect'){
+        check(!opt('pull_journal'),'Finish recovery before disconnecting.');
         check(!empty($input['confirm']),'Confirm disconnection.');
+        forget('manual');forget('pull_backup');
         forget('gh_config');forget('gh_app');
         event('Local GitHub authorization removed.');
         return 'Local key removed. Uninstall or delete the app in GitHub to revoke access there.';
     }
     if($action==='gh_pair'){
+        check(empty(opt('gh_app')['readonly']) && !manual_config(),'Use a sender app and disconnect manual mode before enabling automatic delivery.');
         $r=gh_discover();
         check(hash_equals(digest($r),$input['ticket']??'') && !empty($input['confirm']),'Repository selection changed or was not confirmed.');
         $stage=$input['stage']??'';
@@ -634,6 +633,7 @@ function gh_execute($input){
         return 'Connected to '.$c['name'].' on '.$stage.'. Open Overview to review code changes.';
     }
     $c=gh_config();
+    check(!opt('pull_journal'),'Finish recovery first.');
     check($c && !empty($input['confirm']),'Review the destination and confirm the release.');
     check(!runner() || !busy(runner()),'Wait for your pending deployment.');
     if($action!=='gh_rollback'){
@@ -659,6 +659,7 @@ function gh_execute($input){
     check($p['changed'] && !$p['missing'] && !$p['different'],'Resolve missing files or staging drift before deploying.');
     if($c['stage']==='production'){
         check(($input['production']??'')==='production','Type production to promote these files.');
+        if(isset($c['role']))probe(site().'/');
         check(gh_run($c,$token,'staging',$p['source'])['status']==='success','The exact staging commit needs a successful workflow run.');
     }
     $paths=gh_sources();
@@ -687,10 +688,10 @@ function gh_panel($historyOnly=false){
         $token=gh_token($c['installation'],$c['repo']);
         $p=gh_preview($c,$token);
         $run=gh_run($c,$token,$c['stage'],$p['head']);
-        echo '<p><code>'.esc_html(substr($p['head'],0,10)).'</code> · <a href="'.esc_url($run['url']).'" target="_blank" rel="noopener">Actions · '.esc_html($run['status']).'</a></p>';
+        echo '<p><code>'.esc_html(substr($p['head'],0,10)).'</code> · <a href="'.esc_url($run['url']).'" target="_blank" rel="noopener"> '.esc_html((isset($c['role'])?'Commit · ':'Actions · ').$run['status']).'</a></p>';
         $last=opt('gh_history')[0]??null;
         if(!$historyOnly){
-            echo '<p><a class="button" href="'.esc_url('https://github.com/'.$c['name'].'/archive/'.$p['head'].'.zip').'"><span class="dashicons dashicons-download" aria-hidden="true"></span> Pull ZIP from GitHub</a> Downloads this commit for review. Local files and data stay unchanged.</p>';
+            echo '<p><a class="button" href="'.esc_url('https://github.com/'.$c['name'].'/archive/'.$p['head'].'.zip').'"><span class="dashicons dashicons-download" aria-hidden="true"></span> Download ZIP</a> Downloads this commit for review. Local files and data stay unchanged.</p>';
             $blocked=$p['missing'] || $p['different'];
             if($p['missing'])echo '<p>Review missing or unsupported tracked files before deploying. '.esc_html(implode(', ',array_slice($p['missing'],0,10))).'</p>';
             if($p['different'])echo '<p>Staging differs from GitHub. '.esc_html(implode(', ',$p['different'])).'</p>';
@@ -707,7 +708,7 @@ function gh_panel($historyOnly=false){
             }
             if(!$c['private'])echo '<p><strong>Public repository. Pushed code will be visible to everyone.</strong></p>';
             if(!$blocked && $p['changed']){
-                form('gh_push','overview',digest([$c,$p]));
+                form('gh_push','github',digest([$c,$p]));
                 if($c['stage']==='production')echo '<p><label>Type production to confirm promotion <input type="text" required pattern="production" name="production"></label></p>';
                 echo '<label><input type="checkbox" required name="confirm" value="1"> I reviewed these files and approve the '.$c['stage'].' branch update.</label><br>';
                 submit('Push to '.$label);
@@ -725,25 +726,36 @@ function gh_panel($historyOnly=false){
     echo '</section>';
 }
 function gh_page(){
-    box('GitHub connection','Each sending site uses its own private GitHub App. Authorize local for staging and authorize staging separately for production.');
+    box('GitHub connection','Authorize a separate private GitHub App on each site. Use the website repository for code delivery.');
     try{
         gh_ready();
         $app=opt('gh_app');
         if(!$app){
             echo '<p>1. Create a private GitHub App using your GitHub account. This sends your site and admin callback URLs to GitHub.</p>
-            <p>2. Install it on <strong>Only select repositories</strong> and select one repository. The app requests Contents read and write, Actions read and repository metadata.</p>
-            <p>3. Open Setup to generate a workflow or return here to connect your existing workflow. Keep deployment secrets in the GitHub environment.</p>';
+            <p>2. Install it on <strong>Only select repositories</strong> and select one repository. Local and staging request Contents read/write. Production only needs read access. Both read Actions and repository metadata.</p>
+            <p>3. Return here and select Local, Staging or Production. Only Advanced needs a delivery workflow.</p>';
             gh_manifest();
+            gh_manifest(true);
         }else{
+            echo '<details '.(!gh_config() && !manual_config()?'open':'').'><summary>Manage GitHub access</summary>';
             echo '<p><a href="'.esc_url('https://github.com/apps/'.$app['slug'].'/installations/new').'">Install on one repository</a> · <a href="https://github.com/settings/installations">Manage GitHub access</a></p>';
             form('gh_disconnect','github');
             echo '<label><input type="checkbox" name="confirm" value="1" required> Remove the stored key and connection from this site.</label> ';
             submit('Disconnect',false,false);
-            echo '</section>';
-            box('Release destination');
-            echo '<p><a class="button" href="'.esc_url(admin_url_for('setup')).'">Generate missing workflows</a></p>';
+            echo '</details></section>';
+            if(manual_config()){
+                echo '<p>Connected as <strong>'.esc_html(manual_config()['role']).'</strong>. Disconnect to change the role. Disconnecting removes the pull restore point.</p>';
+                if(!gh_config() && manual_config()['role']!=='production')echo '<p>Your content destination changed. Reconfirm the site role after disconnecting, before your next push.</p>';
+                return;
+            }
+            box('Choose a delivery method');
             $r=gh_discover();
             $c=gh_config();
+            if(!$c){
+                echo '</section>';
+                manual_form($r);
+                echo '<section><details><summary>Advanced · Automatic delivery through Actions</summary>';
+            }
             echo '<h3>'.esc_html($r['name']).' · '.($r['private']?'Private':'Public').'</h3>';
             if($c)echo '<p>Connected to <b>'.esc_html($c['stage']).'</b>. <a href="'.esc_url(admin_url_for('overview')).'">View deployments</a></p>';
             form('gh_pair','github',digest($r));
@@ -752,6 +764,7 @@ function gh_page(){
             echo '<p>Use protected staging and production branches with separate deployment workflows. Production requires a successful staging run. Check that the destination has external backups and a health check.</p>
             <label><input type="checkbox" name="confirm" required value="1"> I verified this repository and release destination.</label><br>';
             submit('Connect repository');
+            if(!$c)echo '</details>';
         }
     }catch(\Throwable $e){echo '<p>'.esc_html($e instanceof Notice?$e->getMessage():problem($e)).'</p>';}
     echo '</section>';
@@ -782,7 +795,7 @@ function overview($target,$pending,$counts,$warning){
         if($warning)$p['blocks'][]=$warning;
         box('Next step',$p['blocks'][0]??($p['review']?'Review the differences below before sending content.':($counts['changes']?'Open Changes and preview a batch.':'No supported content changes detected.')));
         echo '<p><b>'.(int)$counts['changes'].' content changes · '.(int)$counts['waiting'].' awaiting approval</b></p>';
-        echo '<a class="button" href="'.esc_url(admin_url_for('overview')).'">Scan again</a> <a class="button" href="'.esc_url(admin_url_for('changes')).'">View changes</a></section>';
+        echo '<a class="button" href="'.esc_url(admin_url_for('checks')).'">Scan again</a> <a class="button" href="'.esc_url(admin_url_for('changes')).'">View changes</a></section>';
         echo '<details><summary>Deployment order and recovery</summary>';
         box('Deployment order');
         echo '<ol><li>Back up destination files and database. Confirm you can restore them outside WordPress.</li>
@@ -1344,6 +1357,9 @@ function apply_release($ticket,$reviewed=false) {
 function operation($input) {
     $action=$input['do']??'';
     $slot='review_'.get_current_user_id();
+    if($action==='manual_pair')return manual_pair($input);
+    if(in_array($action,['pull_apply','pull_undo'],true))return pull_execute($input);
+    if($action==='copy_restore')return copy_restore($input);
     if(str_starts_with($action,'gh_'))return gh_execute($input);
 
     if ($action==='target') {
@@ -1452,6 +1468,9 @@ add_action('admin_post_sbd_manage',static function(){
     diagnostics();
     $input=wp_unslash($_POST);
     $tab=sanitize_key($input['tab']??'send');
+    if(($input['do']??'')==='copy_download'){
+        try{copy_download($input);}catch(\Throwable $e){wp_die(esc_html(problem($e)));}
+    }
     if(isset($input['download'])) {
         try {
             $pkg=build(array_values(array_unique(array_map('absint',$input['ids']??[]))));
@@ -1479,6 +1498,7 @@ add_action('admin_post_sbd_manage',static function(){
         $error=false;
     } catch(\Throwable $e){$msg=problem($e);$error=true;}
     while(ob_get_level()>$level)ob_end_clean();
+    if(!$error && ($input['do']??'')==='copy_restore')wp_die(esc_html($msg).' <a href="'.esc_url(wp_login_url()).'">Sign in</a>','Site restored',['response'=>200]);
     set_transient('sbd_flash_'.get_current_user_id(),[$msg,$error],120);
     wp_safe_redirect(admin_url_for($tab));exit;
 });
@@ -1502,7 +1522,7 @@ function screen(){
     if(!admin_ok())wp_die('Access denied.',403);
     diagnostics();
     global $wpdb;
-    $tabs=['overview'=>'Overview','setup'=>'Setup','github'=>'GitHub','changes'=>'Changes','send'=>'All content','waiting'=>'Awaiting approval','inbox'=>'Inbox','history'=>'History','connections'=>'Connections','log'=>'Diagnostics'];
+    $tabs=['copy'=>'Site copy','checks'=>'Environment','overview'=>'Overview','setup'=>'Automation','github'=>'GitHub','changes'=>'Changes','send'=>'All content','waiting'=>'Awaiting approval','inbox'=>'Inbox','history'=>'History','connections'=>'Connections','log'=>'Diagnostics'];
     $tab=sanitize_key($_GET['tab']??'overview');
     if(!isset($tabs[$tab]))$tab='changes';
     $pending=opt('pending');
@@ -1511,7 +1531,7 @@ function screen(){
     $trust=opt('trust');
     $catalog=[];$warning='';
     $counts=[];
-    if($target && in_array($tab,['overview','changes','send','waiting'],true)) {
+    if($target && in_array($tab,['overview','checks','changes','send','waiting'],true)) {
         [$catalog,$counts,$warning]=change_list($target);
         foreach($counts as $key=>$total)$tabs[$key].=' ('.$total.')';
     }
@@ -1535,18 +1555,22 @@ function screen(){
 .sbd #sb-code{scroll-margin-top:60px}.sbd .sb-grid .button{margin-top:0}
 .sbd table{table-layout:fixed}.sbd .list table{table-layout:auto}
 @media(max-width:600px){.sbd section,.sbd header{padding:15px}.sbd nav a{padding:8px}.sbd section{overflow:auto}}</style>';
-    echo '<header><div><small>CURRENT WORDPRESS SITE</small><b>'.esc_html(site()).'</b></div><div><small>CONTENT DESTINATION</small><b>'.esc_html($target?:'Not connected').'</b></div></header><nav>';
-    foreach($tabs as $key=>$title) echo '<a class="'.($key===$tab?'active':'').'" href="'.esc_url(admin_url_for($key)).'">'.esc_html($title).'</a>';
-    echo '</nav>';
+    workspace_nav($tab,$tabs);
     $flash='sbd_flash_'.get_current_user_id();
     if($f=get_transient($flash)){delete_transient($flash);echo '<div class="notice inline notice-'.($f[1]?'error':'success').'"><p>'.esc_html($f[0]).'</p></div>';}
-    if($tab==='setup')setup_page();
-    elseif($tab==='overview'){
-        release_dashboard($target,$pending,$counts,$warning);
-        if(gh_config())gh_panel();
-        else echo '<p><a class="button button-primary" href="'.esc_url(admin_url_for('github')).'">Connect GitHub</a></p>';
-        overview($target,$pending,$counts,$warning);
-    }elseif($tab==='github')gh_page();
+    if($tab==='setup'){
+        if(manual_config()){box('Manual pulls enabled','Automatic delivery is separate. Disconnect manual mode first if you want to switch.');echo '</section>';}
+        else setup_page();
+    }
+    elseif($tab==='copy')copy_page();
+    elseif($tab==='overview')workspace_home($target,$pending,$counts,$warning);
+    elseif($tab==='checks')overview($target,$pending,$counts,$warning);
+    elseif($tab==='github'){
+        if(!opt('pull_journal'))pull_panel(manual_config());
+        else echo '<p>Resolve the interrupted pull in Recovery first.</p>';
+        if(gh_config() && !opt('pull_journal'))gh_panel();
+        gh_page();
+    }
     elseif ($tab==='connections') {
         box('1 · Send from this site','On the destination, enter this site address and public key under Trusted source. Verify both before trusting. Never share WordPress salts or private credentials.');
         try { echo '<p><code>'.esc_html(site()).'</code></p><p><code>'.esc_html(identity()).'</code></p>'; }
@@ -1705,6 +1729,7 @@ HTML;
         }
         echo '</section>';
     } elseif ($tab==='history') {
+        pull_recovery();
         gh_panel(true);
         if(opt('recovery')){
             box('Interrupted update','Review the diagnostic log first. Recovery checks for newer edits before restoring touched content.');
