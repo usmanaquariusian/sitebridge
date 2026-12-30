@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '1.1.0';
+const VER = '1.2.0';
 
 class Notice extends \RuntimeException {}
 function check($ok,$message) {
@@ -97,7 +97,7 @@ function envelope($action,$data) {
             $item['meta']=array_intersect_key($item['meta'],['_elementor_template_type'=>1]);
         }
         unset($item,$data['package']['uploads']);
-    } else {
+    } elseif ($action!=='status') {
         // Keep internal development addresses out of portable content.
         $origin=site();
         $uploads=$data['package']['uploads'];
@@ -141,6 +141,110 @@ function authorized($req) {
 add_action('rest_api_init',static function(){
     register_rest_route('sitebridge/v1','/inbox',['methods'=>'POST','permission_callback'=>__NAMESPACE__.'\\authorized','callback'=>__NAMESPACE__.'\\receive']);
 });
+
+
+// Compare only the fields this manager deploys, independently of WordPress revision dates.
+function comparison_fields($row,$portable=false) {
+    $parts=[
+        'Title'=>$row['title'],'Content'=>$row['content'],'Excerpt'=>$row['excerpt'],
+        'Elementor layout'=>$row['meta']['_elementor_data']??'',
+        'Page settings'=>$row['meta']['_elementor_page_settings']??[],
+        'Featured image'=>$row['meta']['_thumbnail_id']??'',
+        'Template'=>array_diff_key($row['meta'],array_flip(['_elementor_data','_elementor_page_settings','_thumbnail_id']))
+    ];
+    if ($parts['Elementor layout']!=='') {
+        $decoded=json_decode($parts['Elementor layout']);
+        if (json_last_error()===JSON_ERROR_NONE) $parts['Elementor layout']=$decoded;
+    }
+    $out=[];
+    foreach($parts as $name=>$value){
+        $raw=json($value);
+        if (!$portable) $raw=str_replace([wp_get_upload_dir()['baseurl'],site()],['{{sitebridge_uploads}}','{{sitebridge_home}}'],$raw);
+        $out[$name]=hash('sha256',$raw);
+    }
+    return $out;
+}
+function remember_unapplied($release) {
+    if (!$release)return;
+    $unapplied=opt('unapplied');
+    foreach ($release['package']['rows'] as $row) {
+        $unapplied[ref($row)]=digest(comparison_fields($row,$release['package']['uploads']==='{{sitebridge_uploads}}'));
+    }
+    save('unapplied',array_slice($unapplied,-500,null,true));
+}
+function comparison_status($queries) {
+    check(is_array($queries) && count($queries)<=80,'Invalid comparison size.');
+    $pending=opt('pending');
+    $waiting=[];
+    if($pending && $pending['expires']>=time() && $pending['source']===(opt('trust')['from']??'')){
+        foreach($pending['package']['rows'] as $row)
+            $waiting[ref($row)]=comparison_fields($row,$pending['package']['uploads']==='{{sitebridge_uploads}}');
+    }
+    $unapplied=opt('unapplied');
+    if ($pending && $pending['expires']<time()){
+        foreach ($pending['package']['rows'] as $row)
+            $unapplied[ref($row)]=digest(comparison_fields($row,$pending['package']['uploads']==='{{sitebridge_uploads}}'));
+    }
+    $out=[];
+    foreach($queries as $q){
+        check(is_array($q['fields']??null) && count($q['fields'])===7,'Invalid comparison fields.');
+        try {
+            $id=locate($q);
+            $key=ref($q);
+            $current=$id?comparison_fields(record($id)):[];
+            $changed=array_keys(array_diff_assoc($q['fields'],$current));
+            $samePending=isset($waiting[$key]) && $waiting[$key]===$q['fields'];
+            $state=$samePending?'waiting':(isset($waiting[$key])?'newer':(!$id?'new':($changed?'different':'same')));
+            if($state==='different' && ($unapplied[$key]??'')===digest($q['fields']))$state='unapplied';
+            $out[]=['state'=>$state,'fields'=>$changed];
+        } catch (Notice $e) {
+            $out[]=['state'=>'blocked','fields'=>[]];
+        }
+    }
+    return ['ok'=>true,'statuses'=>$out];
+}
+function change_list($target) {
+    $sent=opt('tracking')[$target]??[];
+    $queries=$rows=[];
+    foreach(get_posts(['post_type'=>TYPES,'post_status'=>['draft','publish'],'numberposts'=>-1,'orderby'=>'modified','has_password'=>false]) as $p){
+        $id=$p->ID;
+        if(!$p->post_name || !current_user_can('edit_post',$id) || get_post_meta($id,'_elementor_template_type',true)==='kit')continue;
+        $row=record($id);
+        $queries[$id]=['slug'=>$row['slug'],'type'=>$row['type'],'fields'=>comparison_fields($row)];
+        $rows[$id]=['title'=>$p->post_title?:$p->post_name,'type'=>$p->post_type,'date'=>get_post_modified_time('Y-m-d H:i',false,$id),
+            'local'=>!isset($sent[$id])?'New':(digest($row)===$sent[$id]?'Unchanged':'Modified')];
+    }
+    $remote=[];
+    $warning='';
+    try {
+        foreach(array_chunk($queries,80,true) as $group){
+            $reply=send('status',['items'=>array_values($group)]);
+            check(isset($reply['statuses']) && count($reply['statuses'])===count($group),'Destination comparison unavailable.');
+            $remote+=array_combine(array_keys($group),$reply['statuses']);
+        }
+    } catch(\Throwable $e) {
+        $warning='Destination check unavailable. Showing local changes since the last submission. Approval status is unknown. '.($e instanceof Notice?$e->getMessage():'Check the connection.');
+    }
+    $counts=['changes'=>0,'send'=>count($rows),'waiting'=>0];
+    foreach($rows as $id=>&$info) {
+        $status=$remote[$id]['state']??'offline';
+        $info['state']=match($status) {
+            'same'=>'In sync','new'=>'New','unapplied'=>'Not applied','waiting'=>'Awaiting approval','newer'=>'Changed since submission',
+            'blocked'=>'Check permalink or template',
+            'different'=>$info['local']==='Unchanged'?'Destination differs':'Modified',
+            default=>$info['local']==='Unchanged'?'Last sent':$info['local']
+        };
+        $info['reason']=in_array($status,['different','newer','unapplied'],true)?implode(', ',$remote[$id]['fields']):'';
+        $info['group']=match($status){
+            'same'=>'send','waiting'=>'waiting',
+            'offline','blocked','different'=>$info['local']==='Unchanged'?'send':'changes',
+            default=>'changes'
+        };
+        if($info['group']!=='send')++$counts[$info['group']];
+    }
+    unset($info);
+    return [$rows,$counts,$warning];
+}
 
 function record($id) {
     $p=get_post($id);
@@ -265,6 +369,7 @@ function accept_message($req,$offline) {
             $seen[$msg['nonce']]=time();
             save($bucket,$seen);
             $data=$msg['data'];
+            if (!$offline && $msg['action']==='status')return comparison_status($data['items']??null);
             $state=inspect($data['package']);
             $total=0;
             foreach($data['package']['media'] as $i=>$asset) {
@@ -293,6 +398,7 @@ function accept_message($req,$offline) {
             $data['source']=opt('trust')['from'];
             $data['expires']=time()+DAY_IN_SECONDS;
             $data['ticket']=$msg['nonce'];
+            remember_unapplied(opt('pending'));
             save('pending',$data);
             event('Received review request for '.count($state['items']).' items.');
             return ['ok'=>true];
@@ -457,6 +563,9 @@ function apply_release($ticket) {
         forget('recovery');
         throw new Notice('Deployment failed. Reverted touched content. See Diagnostics.');
     }
+    $unapplied=opt('unapplied');
+    foreach($pkg['rows'] as $row)unset($unapplied[ref($row)]);
+    save('unapplied',$unapplied);
     forget('pending');forget('recovery');
     event('Applied release to IDs '.implode(', ',array_keys($touched)));
 }
@@ -522,7 +631,7 @@ function operation($input) {
         }
         send('submit',['package'=>$pkg,'state'=>$review['state']]);
         $tracking=opt('tracking');
-        foreach($review['ids'] as $id)$tracking[target()][$id]=digest(record($id));
+        foreach($review['ids'] as $i=>$id)$tracking[target()][$id]=digest($pkg['rows'][$i]);
         save('tracking',$tracking);
         forget($slot);
         event('Sent IDs '.implode(', ',$review['ids']).' for review.');
@@ -535,7 +644,7 @@ function operation($input) {
     if ($action==='clear') {forget('log');return 'Log cleared.';}
     if ($action==='discard') {
         check((opt('pending')['ticket']??null)===$input['ticket'],'Refresh the inbox.');
-        forget('pending');event('Release discarded.');return 'Discarded.';
+        remember_unapplied(opt('pending'));forget('pending');event('Release discarded.');return 'Discarded.';
     }
     check(!empty($input['confirm']),'Confirm the content change first.');
     if ($action==='recover') {
@@ -615,12 +724,18 @@ function screen(){
     if(!admin_ok())wp_die('Access denied.',403);
     diagnostics();
     global $wpdb;
-    $tabs=['send'=>'Send changes','inbox'=>'Inbox','history'=>'History','connections'=>'Connections','log'=>'Diagnostics'];
-    $tab=sanitize_key($_GET['tab']??'send');
+    $tabs=['changes'=>'Changes','send'=>'All content','waiting'=>'Awaiting approval','inbox'=>'Inbox','history'=>'History','connections'=>'Connections','log'=>'Diagnostics'];
+    $tab=sanitize_key($_GET['tab']??'changes');
+    if(!isset($tabs[$tab]))$tab='changes';
     $pending=opt('pending');
     if ($pending)$tabs['inbox'].=' (1)';
     $target=opt('target','');
     $trust=opt('trust');
+    $catalog=[];$warning='';
+    if($target && in_array($tab,['changes','send','waiting'],true)) {
+        [$catalog,$counts,$warning]=change_list($target);
+        foreach($counts as $key=>$total)$tabs[$key].=' ('.$total.')';
+    }
     echo '<div class="wrap sbd"><h1>Deployment Manager</h1><style>
     .sbd{max-width:1080px}.sbd header{margin:18px 0;background:#142c3d;color:#fff;padding:24px;border-radius:10px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;overflow-wrap:anywhere}.sbd header small{display:block;color:#9dded2;letter-spacing:1.4px;margin-bottom:9px}.sbd header b{font-size:16px}
     .sbd section{background:white;border:1px solid #dce1e5;border-radius:9px;padding:22px;margin:16px 0;overflow-wrap:anywhere}.sbd section h2{margin:0 0 14px;font-size:17px}.sbd nav{display:flex;flex-wrap:wrap;gap:18px;border-bottom:1px solid #ccd4da}.sbd nav a{padding:10px 0;text-decoration:none;font-weight:600;color:#475866}.sbd nav a.active{color:#006c62;border-bottom:3px solid #087c70}.sbd code{overflow-wrap:anywhere}.sbd .button-primary{background:#006c62;border-color:#006c62}.sbd .list{max-height:420px;overflow:auto;margin:16px 0}.sbd td,.sbd th{overflow-wrap:anywhere}.sbd .button{margin-top:10px}.sbd input[type=text],.sbd input[type=url]{max-width:100%;width:660px}.sbd summary{cursor:pointer;padding:10px 0}.sbd pre{white-space:pre-wrap;max-height:300px;overflow:auto}</style>';
@@ -647,9 +762,10 @@ function screen(){
             submit('Trust this source');
         }
         echo '</section>';
-    } elseif ($tab==='send') {
+    } elseif (in_array($tab,['changes','send','waiting'],true)) {
+        if($warning)echo '<div class="notice inline notice-warning"><p>'.esc_html($warning).'</p></div>';
         $review=opt('review_'.get_current_user_id());
-        if ($review && $review['expires']>=time() && $review['url']===$target) {
+        if ($tab!=='waiting' && $review && $review['expires']>=time() && $review['url']===$target) {
             box('Review transfer','Existing items keep their publication status. New pages and posts arrive as drafts. Destination approval is required.');
             foreach ($review['ids'] as $i=>$id) echo '<p>'.esc_html(get_the_title($id)).' · '.($review['state']['items'][$i]['id']?'Update':'Create draft').'</p>';
             echo '<p>'.count(array_filter($review['state']['files'])).' media files already present · '.count(array_filter($review['state']['files'],static fn($v)=>!$v)).' new files</p>';
@@ -659,24 +775,34 @@ function screen(){
             else {form('send',$tab,$review['ticket']);submit('Send for approval');}
             echo '</section>';
         }
-        box('Choose content','Compare up to 20 items by type and permalink. Includes titles, text, featured images and Elementor layouts. Orders, users, prices, stock, display conditions and site settings stay on the destination.');
+        box(match($tab){'changes'=>'Changes to deploy','waiting'=>'Awaiting approval',default=>'All content'},
+            match($tab){
+                'changes'=>'New and modified local content appears here when you open this tab. Select up to 20 items. Only supported text, featured images, Elementor layouts and page settings are compared.',
+                'waiting'=>'These versions are already in the destination Inbox. Approve or discard them there.',
+                default=>'All supported posts, pages, existing products and Elementor templates. Destination differences alone do not count as local edits.'
+            });
+        $visible=array_filter($catalog,static fn($item)=>$tab==='send'||$item['group']===$tab);
         if (!$target) echo '<a href="'.esc_url(admin_url_for('connections')).'">Connect a destination first</a>';
-        else {
+        elseif (!$visible) {
+            echo '<p>'.($tab==='waiting'?($warning?'Approval status unavailable.':'No releases awaiting approval.'):($tab==='changes'?'No local changes to deploy.':'No eligible content found.')).'</p>';
+            echo '<a class="button" href="'.esc_url(admin_url_for($tab)).'">Refresh</a>';
+        } elseif ($tab==='waiting') {
+            foreach($visible as $item)echo '<p><strong>'.esc_html($item['title']).'</strong> · '.esc_html($item['type']).'</p>';
+            echo '<a class="button" href="'.esc_url($target.'/wp-admin/tools.php?page='.PAGE.'&tab=inbox').'">Open destination Inbox</a>';
+        } else {
             form('preview',$tab);
-            $sent=opt('tracking')[$target]??[];
             echo '<div id="sbd-picker" data-limit="'.MAX_ITEMS.'" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                 <input type="search" placeholder="Filter by title, type or state" aria-label="Filter content">
-                <label><input type="checkbox" data-unsent> Skip already sent</label>
+                <a href="'.esc_url(admin_url_for($tab)).'">Refresh</a>
                 <button type="button" class="button" data-pick style="margin:0">Select 20</button>
                 <button type="button" class="button" data-next style="margin:0">Next 20</button>
                 <button type="button" class="button-link" data-clear>Clear selection</button>
                 <strong role="status" aria-live="polite"></strong>
             </div>';
-            echo '<div class="list"><table class="widefat striped"><thead><tr><th>Title</th><th>Type</th><th>Local state</th></tr></thead><tbody>';
-            foreach(get_posts(['post_type'=>TYPES,'post_status'=>['draft','publish'],'numberposts'=>-1,'orderby'=>'modified','has_password'=>false]) as $p){
-                if (!$p->post_name || !current_user_can('edit_post',$p->ID) || get_post_meta($p->ID,'_elementor_template_type',true)==='kit')continue;
-                $label=!isset($sent[$p->ID])?'Never sent':(digest(record($p->ID))===$sent[$p->ID]?'Sent':'Modified');
-                echo '<tr><td><label><input type="checkbox" name="ids[]" value="'.(int)$p->ID.'"> '.esc_html($p->post_title?:$p->post_name).'</label></td><td>'.esc_html($p->post_type).'</td><td>'.esc_html($label).'</td></tr>';
+            echo '<div class="list"><table class="widefat striped"><thead><tr><th>Title</th><th>Type</th><th>Status and fields</th><th>Last edited locally</th></tr></thead><tbody>';
+            foreach($visible as $id=>$item){
+                $note=$item['reason']?'<br><small>'.esc_html($item['reason']).'</small>':'';
+                echo '<tr><td><label><input type="checkbox" name="ids[]" value="'.(int)$id.'"> '.esc_html($item['title']).'</label></td><td>'.esc_html($item['type']).'</td><td><strong>'.esc_html($item['state']).'</strong>'.$note.'</td><td>'.esc_html($item['date']).'</td></tr>';
             }
             echo '</tbody></table></div>';
             echo <<<'HTML'
@@ -684,7 +810,7 @@ function screen(){
 (function(){
     const bar=document.getElementById('sbd-picker'), form=bar.closest('form');
     const list=form.querySelector('.list'), boxes=Array.from(list.querySelectorAll('input[name="ids[]"]'));
-    const search=bar.querySelector('[type=search]'), unsent=bar.querySelector('[data-unsent]');
+    const search=bar.querySelector('[type=search]');
     const pick=bar.querySelector('[data-pick]'), next=bar.querySelector('[data-next]'), clear=bar.querySelector('[data-clear]');
     const limit=Number(bar.dataset.limit), status=bar.querySelector('[role=status]');
     let matches=[], offset=0;
@@ -705,7 +831,7 @@ function screen(){
         const query=search.value.toLowerCase().trim();
         matches=boxes.filter(box=>{
             const row=box.closest('tr');
-            row.hidden=(unsent.checked && row.lastElementChild.textContent==='Sent') || !row.textContent.toLowerCase().includes(query);
+            row.hidden=!row.textContent.toLowerCase().includes(query);
             return !row.hidden;
         });
         list.scrollTop=0;
@@ -720,7 +846,7 @@ function screen(){
         update();
     }
     search.addEventListener('input',filter);
-    unsent.addEventListener('change',filter);
+
     pick.addEventListener('click',()=>batch(0));
     next.addEventListener('click',()=>batch(offset+limit));
     clear.addEventListener('click',()=>{for(const box of boxes)box.checked=false;offset=0;update();});
