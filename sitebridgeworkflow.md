@@ -1,6 +1,6 @@
 # SiteBridge workflow and recovery guide
 
-**5.0.0 test build**. The stable tag remains v4.1.0. Open **Tools → Deployment Manager**. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.0.1 test build**. The stable tag remains v4.1.0. Open **Tools → Deployment Manager**. See [sitebridge.md](sitebridge.md) for evidence and limitations.
 
 ## Start here
 
@@ -24,7 +24,7 @@
 6. SiteBridge validates the environment, builds shadow tables, streams files and remaps home, site and upload addresses, including ordinary serialized strings. Existing differing files cause a conflict. The cutover uses a multi-table rename, flushes cache and probes the homepage. On a caught failure it attempts to switch back and remove newly created files. A timeout, power loss, fatal error or storage failure may leave partial files and tables. Rebuild the disposable destination or use host recovery if interrupted. Keep ample disk space for temporary files, database copies and uploads. The export and final restore each run in one server request. Server and proxy timeouts still apply.
 7. Sign in with the **source administrator**. Original tables remain under the reported random prefix ending in _o followed by a number. Review before cleaning up via the database administrator. Save permalinks, regenerate derived assets and check themes, media, settings, accounts and rewritten URLs. Rotate sensitive integration credentials. Confirm external services are safe before removing isolation. Reconnect each site's own identity.
 
-**Scope.** Copies prefixed base tables and regular files in themes, plugins, MU plugins, uploads and languages. Excludes core, server configuration, the standalone plugin itself, its pairing/options, user sessions and application passwords, transient caches, cron schedule, hidden files, linked directories, selected backup/cache folders, upload executables and selected private file extensions. Review custom MU integrations, domain-specific code, custom upload paths, object storage, drop-ins and scheduled jobs separately. Imported archives are not anonymized. Views, triggers, foreign keys, generated columns, unusual SQL definitions, some serialized objects, nonstandard paths, records over 16 MiB encoded and multisite are outside the supported baseline. No .wpress compatibility.
+**Scope.** Copies prefixed base tables and regular files in themes, plugins, MU plugins, uploads and languages. Excludes core, server configuration, the standalone plugin itself, its pairing/options, user sessions and application passwords, transient caches, cron schedule, hidden files, linked directories, selected backup/cache folders, upload executables and selected private file extensions. Review custom MU integrations, domain-specific code, custom upload paths, object storage, drop-ins and scheduled jobs separately. Imported archives are not anonymized. A quoted trigger enum label is supported as of 5.0.1. Views, database triggers, foreign keys, generated columns, unusual SQL definitions, some serialized objects, nonstandard paths, records over 16 MiB encoded and multisite are outside the supported baseline. No .wpress compatibility.
 
 ## B. Standard content
 

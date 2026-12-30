@@ -65,8 +65,8 @@ try{
  if($local){
   update_option('sbd_seed','fake');
   update_option('example_nested',['test'=>serialize(['path'=>$url.'/page'])]);
-  $wpdb->query("CREATE TABLE wp_sample (id int PRIMARY KEY, rawdata longblob) ENGINE=InnoDB");
-  $wpdb->query("INSERT INTO wp_sample VALUES(5,UNHEX('00FF40'))");
+  $wpdb->query("CREATE TABLE wp_sample (id int PRIMARY KEY, rawdata longblob, kind enum('manual','trigger')) ENGINE=InnoDB");
+  $wpdb->query("INSERT INTO wp_sample VALUES(5,UNHEX('00FF40'),'trigger')");
   wp_insert_post(['post_title'=>'Local demo','post_type'=>'page','post_status'=>'publish','post_content'=>$url.'/wp-content/uploads/test.jpg']);
   file_put_contents($root.'/uploads/test.jpg',random_bytes(1300000));
   $f=fopen($path,'wb');D\copy_export($f,$key);fclose($f);echo 'export ok '.filesize($path)."\n";
@@ -100,6 +100,8 @@ try{
   expect5(get_option('home')===$url && !get_option('sbd_seed'),'identity');
   expect5(unserialize(get_option('example_nested')['test'])['path']===$url.'/page','serialized');
   expect5($wpdb->get_var('SELECT HEX(rawdata) FROM wp_sample')==='00FF40','binary');
+  expect5($wpdb->get_var("SELECT kind FROM wp_sample")==='trigger','enum migration');
+  blocked5(fn()=>D\copy_schema('example','CREATE TABLE '.chr(96).'example'.chr(96).' (n int) ENGINE=InnoDB TRIGGER'),'Unsupported table definition');
   expect5(filesize($root.'/uploads/test.jpg')===1300000,'media');
   blocked5(fn()=>D\copy_fresh(),'clean installation');
   echo "database, files, URLs and identity OK\n";

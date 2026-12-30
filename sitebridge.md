@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.0.0 test build, stable version 4.1.0 · Private development**
+**5.0.1 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,11 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.0.1 test build ? 2026-12-30 ? feature/site-copy-and-pull
+
+- Corrected a false positive for a quoted trigger enum label in an import history table. The actual schema and row data are preserved. Real database triggers remain unsupported.
+- Added a round-trip enum fixture and rejection check for an unquoted trigger. Use this build on both endpoints. The disposable database round trip passed. A separate full-size local export and authenticated read-back verified 76 tables and 19,675 files. Real server import is still pending. Keep 4.1.0 as stable.
 
 ### 5.0.0 test build · 2026-12-30 · feature/site-copy-and-pull
 

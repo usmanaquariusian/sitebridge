@@ -78,8 +78,10 @@ function copy_schema($name,$sql){
     $start='CREATE TABLE ' . chr(96).$name.chr(96).' ';
     check(str_starts_with($sql,$start),'Invalid table definition.');
     $body=substr($sql,strlen($start));
+    // Import-history plugins use 'trigger' as an enum label. Check real triggers separately.
+    $definition=str_ireplace("'trigger'", "'label'", $body);
     check(str_starts_with($body,'(') && preg_match('/\) ENGINE=(?:InnoDB|MyISAM)\b/i',$body) &&
-        !preg_match('~;|/\*|--|#|\b(?:SELECT|UNION|OUTFILE|INFILE|TRIGGER|FOREIGN\s+KEY|REFERENCES|TABLESPACE|DIRECTORY|PARTITION|GENERATED|AS\s*\(|CONNECTION\s*=)\b~i',$body),'Unsupported table definition for '.$name.'. Check custom constraints or storage options.');
+        !preg_match('~;|/\*|--|#|\b(?:SELECT|UNION|OUTFILE|INFILE|TRIGGER|FOREIGN\s+KEY|REFERENCES|TABLESPACE|DIRECTORY|PARTITION|GENERATED|AS\s*\(|CONNECTION\s*=)\b~i',$definition),'Unsupported table definition for '.$name.'. Check custom constraints or storage options.');
     return $body;
 }
 function copy_export($file,$key){

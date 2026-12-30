@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.0.0';
+const VER = '5.0.1';
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/pull.php';
 require_once __DIR__.'/workspace.php';
