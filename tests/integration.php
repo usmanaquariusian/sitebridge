@@ -75,6 +75,8 @@ try{
   $wpdb->query("INSERT INTO wp_sample VALUES(5,UNHEX('00FF40'),'trigger')");
   wp_insert_post(['post_title'=>'Local demo','post_type'=>'page','post_status'=>'publish','post_content'=>$url.'/wp-content/uploads/test.jpg']);
   file_put_contents($root.'/uploads/test.jpg',random_bytes(1300000));
+  mkdir($root.'/uploads/elementor/css',0777,true);
+  file_put_contents($root.'/uploads/elementor/css/post-7.css','source CSS');
   $f=fopen($path,'wb');D\copy_export($f,$key);fclose($f);echo 'export ok '.filesize($path)."\n";
  }elseif($mode==='target'){
 
@@ -106,6 +108,28 @@ try{
   expect5(D\replace_mode($approve),'confirmation');
   blocked5(fn()=>D\copy_import(fopen($path,'rb'),$key),'unpaired');
   $restore=static fn()=>D\copy_import(fopen($path,'rb'),$key,true);
+  $css=$root.'/uploads/elementor/css/post-7.css';
+  mkdir(dirname($css),0777,true);
+  add_filter('pre_http_request',static function($v,$args,$url)use($css){
+   if(str_contains($url,'sbd_check'))file_put_contents($css,'generated CSS');
+   return $v;
+  },20,3);
+  expect5(D\replace_generated_css('uploads','elementor/design-system-sync/design-system-sync.css')
+   && !D\replace_generated_css('uploads','elementor/screenshots/image.png')
+   && !D\replace_generated_css('themes','elementor/css/site.css'),'generated CSS scope');
+  // Mutate a real upload after staging, during the second table inventory.
+  $scans=0;
+  $race=static function($sql)use(&$scans,$root){
+   if(str_contains($sql,'information_schema.triggers') && ++$scans===2)
+    file_put_contents($root.'/uploads/test.jpg','concurrent edit');
+   return $sql;
+  };
+  $inventory=$wpdb->get_col('SHOW TABLES');
+  add_filter('query',$race);
+  blocked5($restore,'File uploads/test.jpg');
+  remove_filter('query',$race);
+  expect5($inventory===$wpdb->get_col('SHOW TABLES') && file_get_contents($root.'/uploads/test.jpg')==='concurrent edit','failed snapshot cleanup');
+  file_put_contents($root.'/uploads/test.jpg',$before);
   $calls=0;
   $fail=function($v,$args,$url)use(&$calls){
    if(str_contains($url,'sbd_check') && ++$calls===2)return ['response'=>['code'=>500],'body'=>'failed'];
@@ -122,6 +146,8 @@ try{
   expect5(!in_array('wp_dest_only',D\copy_tables()) && (int)$wpdb->get_var('SELECT COUNT(*) FROM wp_users')===1,'replaced tables and accounts');
   expect5(file_get_contents($root.'/uploads/existing.txt')==='preserved' && filesize($root.'/uploads/test.jpg')===1300000,'existing upload replacement');
   file_put_contents($root.'/uploads/orig.sha',hash('sha256',$before));
+  expect5(file_get_contents($css)==='generated CSS','generated CSS overwritten');
+  file_put_contents($css,'regenerated after restore');
   echo "populated site replacement verified\n";
  }elseif($mode==='undo'){
   $undo=['address'=>$url,'phrase'=>'ROLL BACK','ticket'=>D\digest(D\opt('site_backup')),'confirm'=>1];

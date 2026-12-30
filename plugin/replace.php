@@ -51,6 +51,10 @@ function replace_hash($path){
     check(is_string($hash),'Unable to verify an existing file.');
     return $hash;
 }
+function replace_generated_css($area,$name){
+    return $area==='uploads' && ($name==='elementor/design-system-sync/design-system-sync.css'
+        || preg_match('~^elementor/css/[^/]+\.css$~D',$name)===1);
+}
 final class ReplaceFiles {
     public $stream;
     public $changes=[];
@@ -67,7 +71,9 @@ final class ReplaceFiles {
         $unique=hash('sha256',strtolower(wp_normalize_path($path)));
         check(!isset($this->seen[$unique]) && is_int($size) && $size>=0,'Duplicate or invalid file.');
         $this->seen[$unique]=true;
-        $old=replace_hash($path);
+        // Still consume and authenticate all archive blocks, including older archives.
+        $generated=replace_generated_css($area,$name);
+        $old=$generated?null:replace_hash($path);
         $offset=ftell($this->stream);
         $remaining=$size;
         $hash=hash_init('sha256');
@@ -91,7 +97,7 @@ final class ReplaceFiles {
             $same=is_string($source) && strlen($source)===$size && is_string($target)
                 && hash('sha256',$target)===$old && replace_same_text($source,$target);
         }
-        if($new===$old || $same){
+        if($generated || $new===$old || $same){
             check(fseek($this->stream,$offset)===0,'Cannot rewind temporary storage.');
             return;
         }
@@ -101,14 +107,17 @@ final class ReplaceFiles {
         $mode=$old===null?0644:(fileperms($path)&0777);
         $this->changes[]=compact('area','name','old','new','offset','size','mode');
     }
-    function snapshot($id){
+    function snapshot($id,&$created){
         global $wpdb;
         $db=$wpdb->dbh;
         check($db->query("CREATE TABLE {$id}_files (item INT UNSIGNED, seq INT UNSIGNED, bytes MEDIUMBLOB NOT NULL, PRIMARY KEY(item,seq)) ENGINE=InnoDB")===true,'Cannot create file recovery storage.');
+        $created=true;
         $insert=$db->prepare("INSERT INTO {$id}_files VALUES (?,?,?)");
         foreach($this->changes as $i=>$change){
             $path=replace_path($change['area'],$change['name'],$this->roots);
-            check(replace_hash($path)===$change['old'],'File changed while preparing recovery.');
+            $label=$change['area'].'/'.$change['name'];
+            clearstatcache(true,$path);
+            check(replace_hash($path)===$change['old'],'File changed while preparing recovery. Pause writes and retry. File '.$label);
             if($change['old']===null)continue;
             $in=fopen($path,'rb');
             check($in!==false,'Cannot back up an existing file.');
@@ -122,7 +131,7 @@ final class ReplaceFiles {
                     check($insert->execute([$i,$n,$block]),'Cannot save a file recovery block.');
                 }
             }finally{fclose($in);}
-            check(hash_final($hash)===$change['old'],'Backup verification failed.');
+            check(hash_final($hash)===$change['old'],'File changed during recovery backup. Pause writes and retry. File '.$label);
         }
     }
     function apply(){
@@ -136,7 +145,7 @@ final class ReplaceFiles {
     }
 }
 function replace_install($path,$from,$to,$mode,$writer){
-    check(wp_mkdir_p(dirname($path)) && replace_hash($path)===$from,'File changed before installation.');
+    check(wp_mkdir_p(dirname($path)) && replace_hash($path)===$from,'File changed before installation. Check '.basename($path));
     $tmp=dirname($path).'/.sb-'.bin2hex(random_bytes(16)).'.php';
     $out=fopen($tmp,'xb');
     check($out!==false,'Destination is not writable.');

@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.1.1 test build, stable version 4.1.0 · Private development**
+**5.1.2 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,10 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.1.2 test build - 2026-12-30 - feature/site-copy-and-pull
+
+Run preflight before hashing files. Replacement authenticates generated Elementor CSS without installing it or journaling it for rollback. Include relative file paths in snapshot conflicts and clean up the current attempt's temporary file table on snapshot failure. Disposable tests passed with regenerated styles, genuine edits, failed snapshot cleanup and rollback. Full rehearsal with a 5.1.1 archive checked 76 tables and 19,676 files using simulated health checks and CSS regeneration. Real staging import remains unverified.
 
 ### 5.1.1 test build - 2026-12-30 - feature/site-copy-and-pull
 
