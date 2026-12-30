@@ -1,0 +1,13 @@
+{
+  "root": "/srv/site/wordpress",
+  "state": "/var/lib/sitebridge/private",
+  "site": "https://staging.example.com",
+  "files": [
+    "wp-content/themes/example/functions.php",
+    "wp-content/themes/example/style.css"
+  ],
+  "probes": {
+    "/": "</body>",
+    "/wp-json/": "namespaces"
+  }
+}

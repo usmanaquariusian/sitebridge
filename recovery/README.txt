@@ -1,0 +1,19 @@
+SiteBridge independent recovery kit
+
+This kit is for an administrator configuring a Linux deployment target. It is separate from the WordPress plugin. Do not upload it to the webroot. A PHP plugin cannot repair a server when PHP or WordPress cannot start. Availability still depends on the host, database and network.
+
+1. Back up each site and test recovery. Create separate unprivileged SSH deployment identities for staging and production. Use an administrator-controlled copy of receiver.py and a root-owned configuration file outside the document root. Give the deployment account write access only to managed code directories and its private backup directory. Create that directory with mode 0700. Never grant Docker, unrestricted sudo or a general login shell to the deployment key.
+2. Edit config.example.json. Provide the real WordPress root, a private existing backup directory, canonical HTTPS site address, response markers and an explicit list of existing theme or must-use plugin files. Paths are relative to the WordPress root. Only use dedicated code directories. Avoid symlinks. Configure a dynamic URL that exercises WordPress and bypasses CDN caching. The sample wp-json marker only works if the REST index is public. Customize it for your environment.
+3. Install a restricted SSH authorized_keys entry for the deployment public key. Replace the paths and key before installation.
+
+restrict,command="/usr/bin/python3 -I /opt/sitebridge/receiver.py /etc/sitebridge/staging.json" ssh-ed25519 REPLACE_WITH_THE_DEPLOYMENT_PUBLIC_KEY
+
+4. For automatic recovery from an interrupted process, run the following via cron every minute as the same unprivileged user. The lock prevents overlap. Watch errors and disk space. Retain backups according to your policy.
+
+* * * * * /usr/bin/python3 -I /opt/sitebridge/receiver.py /etc/sitebridge/staging.json --recover
+
+5. Create separate GitHub staging and production branches and their protected GitHub environments. Restrict deployments to the matching branch and require approval in production. Protect workflow changes. Copy the two workflow examples to .github/workflows in Git, edit the paths to match the server allowlist and ensure the workflow for each branch exists on the default branch as well. Store SITEBRIDGE_KEY, SITEBRIDGE_KNOWN_HOSTS, SITEBRIDGE_TARGET and optionally SITEBRIDGE_PORT as environment secrets on GitHub. Verify the SSH host key independently. Use separate credentials for each environment. WordPress never needs those keys. Deploy via an administrator-controlled branch with trusted contributors only.
+6. Test on a disposable staging copy. The receiver checks the existing site, snapshots only changed files, atomically replaces individual files, then probes twice. If either check fails, it restores prior files and tests the site again. Automatic recovery refuses to overwrite newer edits. The receiver handles only existing allowlisted files, at most 32 MiB in the archive. Set the delay to exceed your PHP opcode cache revalidation interval. An external failure may still require an operator.
+7. A failed deployment can leave the branch ahead of the server. Use History on the sending site to roll back the last SiteBridge code commit or review and revert it in GitHub. A rollback creates a new commit and must pass through the deployment pipeline. Backups do not include uploads or the database. Use a separate tested backup service for database and plugin migrations.
+
+This setup handles release failures, not continuous uptime monitoring. For uninterrupted service use redundant hosts, load balancer health checks and a tested failover plan. Only restore a database after reconciling newer orders and other live writes.
