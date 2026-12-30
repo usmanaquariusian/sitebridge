@@ -223,6 +223,10 @@ function copy_write_file($stream,$data,&$created){
     }finally{if($f)fclose($f);}
     check(is_file($path) && hash_file('sha256',$path)===hash_final($hash),'Existing file differs or could not be verified. Check '.$area.'/'.$name);
 }
+function copy_probe($phase){
+    try{probe(site().'/',true);}
+    catch(Notice $e){throw new Notice($phase.' · '.gmdate('H:i:s').' UTC. '.$e->getMessage());}
+}
 function copy_import($file,$key,$replace=false){
     global $wpdb;
     $old=$replace?replace_ready():copy_fresh();
@@ -230,10 +234,10 @@ function copy_import($file,$key,$replace=false){
     $writing=false;$snapshot=false;$transaction=false;
     $s=new CopyStream($file,$key,false);
     [$type,$h]=$s->next();
-    check($type==='H' && in_array($h['version']??'',[VER,'5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2 or 5.1.3 backup from a different URL with matching WordPress version and table prefix.');
+    check($type==='H' && in_array($h['version']??'',[VER,'5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3 or 5.1.4 backup from a different URL with matching WordPress version and table prefix.');
     check(!array_diff($replace?$wpdb->tables('all'):$old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
     // Homepage requests can rebuild files. Warm up before recording any destination hashes.
-    if($batch)probe(site().'/');
+    if($batch)copy_probe('Before restore. No site changes applied');
     $map=[$h['home']=>site(),$h['url']=>site_url(),$h['uploads']=>wp_get_upload_dir()['baseurl'],$h['path']=>wp_normalize_path(ABSPATH)];
     foreach($map as $from=>$to){
         check(strlen($from)>1,'Invalid source URL.');
@@ -298,7 +302,7 @@ function copy_import($file,$key,$replace=false){
         wp_cache_flush();
         check(get_option('siteurl')===$map[$h['url']] && get_option('home')===$map[$h['home']],'Destination addresses failed verification.');
         if($batch)purge();
-        probe(site().'/');
+        copy_probe('After database switch');
         wp_clear_auth_cookie();
         if($batch)return 'Website replaced. Restored '.$rows.' rows and checked '.$files.' files. Recovery point '.$id.'. Sign in with the source administrator. Open Site copy for rollback.';
         return 'Restored '.$rows.' rows and '.$files.' files. Sign in with the source administrator. Original tables retained under '.$id.'_o.';
@@ -316,6 +320,7 @@ function copy_import($file,$key,$replace=false){
         if($snapshot)$run("DROP TABLE {$id}_files");
         foreach(array_reverse($created) as $path)if(is_file($path) && !is_link($path))unlink($path);
         foreach($new as $tmp)$run('DROP TABLE '.$tmp);
+        if($swapped && $e instanceof Notice)throw new Notice($e->getMessage().' Previous tables and files restored.');
         throw $e;
     }finally{
         if(is_string($sqlMode) && preg_match('/^[A-Z0-9_,]*$/D',$sqlMode))$run("SET SESSION sql_mode='$sqlMode'");
@@ -425,7 +430,7 @@ add_action('wp_ajax_sbd_copy_part',static function(){
         $part=$_FILES['part']??[];
         check(($part['error']??1)===UPLOAD_ERR_OK && $part['size']<=4194304 && is_uploaded_file($part['tmp_name']),'Upload rejected. Check PHP and proxy limits.');
         $id=lock_call(static function()use($part){
-            if(empty($_POST['offset']))replace_mode(wp_unslash($_POST));
+            if(empty($_POST['offset']) && replace_mode(wp_unslash($_POST)))copy_probe('Upload preflight. No site changes applied');
             return copy_part($_POST['upload']??'',(int)($_POST['offset']??-1),(int)($_POST['total']??0),file_get_contents($part['tmp_name']));
         });
         wp_send_json_success($id);

@@ -242,7 +242,7 @@ HTML;
     data.set('offset',offset);
     data.set('total',file.size);
     bar.value=Math.floor(offset*100/file.size);
-    status.textContent='Uploading backup · '+bar.value+'% of '+Math.ceil(file.size/1048576)+' MB';
+    status.textContent=offset===0 && data.get('method')==='replace'?'Checking the destination homepage…':'Uploading backup · '+bar.value+'% of '+Math.ceil(file.size/1048576)+' MB';
     const response=await fetch(window.ajaxurl,{method:'POST',body:data,credentials:'same-origin'});
     const result=await response.json();
     if(!result.success)throw new Error(result.data||'Check the upload limit or sign in again.');

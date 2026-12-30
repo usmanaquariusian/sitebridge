@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.1.3';
+const VER = '5.1.4';
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/replace.php';
 require_once __DIR__.'/pull.php';
@@ -200,10 +200,14 @@ function pending_plan($d){
     check(isset($d['sourceScan'],$d['destinationScan']) && $d['destinationScan']===digest($here),'The destination environment changed. Discard and preview again.');
     return preflight($d['sourceScan'],$here);
 }
-function probe($url){
+function probe($url,$restore=false){
     check(str_starts_with($url,site().'/'),'Health check requires a same-site URL.');
-    $response=wp_safe_remote_get(add_query_arg('sbd_check',bin2hex(random_bytes(12)),$url),[
-        'timeout'=>15,'redirection'=>0,'limit_response_size'=>4194304,'headers'=>['Cache-Control'=>'no-cache']]);
+    // A cold homepage can spend the first request rebuilding assets. Only retry a timed-out restore GET.
+    foreach($restore?[45,15]:[15] as $timeout){
+        $response=wp_safe_remote_get(add_query_arg('sbd_check',bin2hex(random_bytes(12)),$url),[
+            'timeout'=>$timeout,'redirection'=>0,'limit_response_size'=>4194304,'headers'=>['Cache-Control'=>'no-cache']]);
+        if(!is_wp_error($response) || !preg_match('/cURL error 28\b|timed out/i',$response->get_error_message()))break;
+    }
     // WooCommerce redirects visitors with an empty basket to the cart.
     if(function_exists('wc_get_checkout_url') && $url===wc_get_checkout_url() &&
         wp_remote_retrieve_response_code($response)===302 && wc_get_cart_url()!==$url &&
@@ -211,10 +215,30 @@ function probe($url){
         probe(wc_get_cart_url());
         return;
     }
+    $failure='Public page check failed. ';
+    if(is_wp_error($response)){
+        $reason='WordPress HTTP request failed';
+        if(preg_match('/cURL error (\d{1,3})\b/i',$response->get_error_message(),$match)){
+            $reason='cURL '.$match[1].' · '.match((int)$match[1]){
+                6=>'DNS lookup failed',7=>'connection refused or unreachable',28=>'request timed out',
+                35,51,60,77=>'TLS or certificate validation failed',default=>'transport error'
+            };
+        }elseif($response->get_error_code()==='http_request_rejected')$reason='WordPress blocked the request';
+        throw new Notice($failure.$reason.'. Check loopback access from the WordPress host.');
+    }
+    $status=(int)wp_remote_retrieve_response_code($response);
     $html=wp_remote_retrieve_body($response);
-    check(!is_wp_error($response) && wp_remote_retrieve_response_code($response)===200 &&
-        stripos($html,'</body>')!==false && stripos($html,'wp-die-message')===false,
-        'Public page check failed. Check HTTPS, redirects, server logs and loopback access.');
+    if($status!==200){
+        $detail=match(true){
+            $status>=300 && $status<400=>'Redirect refused. Check the canonical homepage URL.',
+            in_array($status,[401,403],true)=>'Access blocked. Check staging authentication and firewall rules.',
+            $status>=500=>'Check the PHP and web server logs for this request.',
+            default=>'Expected a successful homepage response.'
+        };
+        throw new Notice($failure.'HTTP '.$status.'. '.$detail);
+    }
+    check(stripos($html,'wp-die-message')===false,$failure.'HTTP 200 with a WordPress error page.');
+    check(stripos($html,'</body>')!==false,$failure.'HTTP 200 without a closing body tag. Received '.strlen($html).' bytes.');
 }
 function health_pages($entries){
     $urls=[site().'/'];

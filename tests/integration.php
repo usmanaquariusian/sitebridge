@@ -130,13 +130,37 @@ try{
   remove_filter('query',$race);
   expect5($inventory===$wpdb->get_col('SHOW TABLES') && file_get_contents($root.'/uploads/test.jpg')==='concurrent edit','failed snapshot cleanup');
   file_put_contents($root.'/uploads/test.jpg',$before);
+  foreach([
+   [new WP_Error('http_request_failed','cURL error 28: secret'),'cURL 28'],
+   [['response'=>['code'=>302],'headers'=>['location'=>'https://example.org/secret']],'HTTP 302'],
+   [['response'=>['code'=>403]],'HTTP 403'],
+   [['response'=>['code'=>200],'body'=>'incomplete'],'closing body'],
+   [['response'=>['code'=>200],'body'=>'<body class="wp-die-message"></body>'],'WordPress error page']
+  ] as [$sample,$expected]){
+   $mock=static fn()=>$sample;
+   add_filter('pre_http_request',$mock,50);
+   try{D\copy_probe('Before restore');throw new Exception('probe should fail');}
+   catch(D\Notice $e){
+    expect5(str_contains($e->getMessage(),$expected) && !str_contains($e->getMessage(),'secret') && str_contains($e->getMessage(),'Before restore'),'health diagnostic '.$expected);
+   }finally{remove_filter('pre_http_request',$mock,50);}
+  }
+  $timeouts=[];
+  $cold=static function($v,$args)use(&$timeouts){
+   $timeouts[]=$args['timeout'];
+   return count($timeouts)===1?new WP_Error('http_request_failed','cURL error 28: timeout'):$v;
+  };
+  add_filter('pre_http_request',$cold,50,2);
+  D\copy_probe('Cold homepage');
+  remove_filter('pre_http_request',$cold,50);
+  expect5(array_map('intval',$timeouts)===[45,15],'restore timeout retry');
+  echo "Cold homepage retry verified\n";
   $calls=0;
   $fail=function($v,$args,$url)use(&$calls){
    if(str_contains($url,'sbd_check') && ++$calls===2)return ['response'=>['code'=>500],'body'=>'failed'];
    return $v;
   };
   add_filter('pre_http_request',$fail,30,3);
-  blocked5($restore,'Public page check failed');
+  blocked5($restore,'Previous tables and files restored.');
   remove_filter('pre_http_request',$fail,30);
   expect5(get_option('target_only')==='old target' && file_get_contents($root.'/uploads/test.jpg')===$before && !is_file(dirname($style).'/index.php') && !D\opt('replace_pending'),'rollback after failed check');
   $bytes=file_get_contents($path);$id='';

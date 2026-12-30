@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.1.3 test build, stable version 4.1.0 · Private development**
+**5.1.4 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,10 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.1.4 test build - 2026-12-30 - feature/site-copy-and-pull
+
+Allow 45 seconds for restore probes with a single 15-second retry on transport timeout. Other probes retain 15 seconds. Probe the destination on the first replacement chunk. Report UTC time, HTTP status, common transport errors and restore stage without returning page content, redirect URLs or credentials. Report reversal only after cleanup completes. Disposable WordPress tests verified the simulated timeout retry, diagnostic categories, strict HTTP 500 rollback, fresh installation and populated replacement. Real staging restore requires separate verification.
 
 ### 5.1.3 test build - 2026-12-30 - feature/site-copy-and-pull
 
