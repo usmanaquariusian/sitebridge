@@ -3,7 +3,7 @@ Tags: deployment, staging, github, backups
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 5.0.1
+Stable tag: 5.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -53,6 +53,9 @@ Your chosen WordPress destination receives signed comparison requests containing
 For Advanced automation, open Advanced to generate a workflow using the existing release branch. The optional review branch requires temporary Workflows write access. Grant it only during setup, approve the installation change and revoke it afterwards. Copying the preview into GitHub avoids granting this permission. Review existing CI triggers before creating any branch. Merging can deploy immediately. Use the separate SiteBridge recovery kit for this SSH workflow or configure your own pipeline. The Download ZIP button downloads a snapshot from GitHub to your browser. It does not update your checkout.
 
 == Changelog ==
+
+= 5.0.2 =
+* Stream encrypted backups without accumulating the entire response in PHP page buffers.
 
 = 5.0.1 =
 * Test build accepts the quoted trigger enum label in import history tables. Databases with triggers still need separate migration.

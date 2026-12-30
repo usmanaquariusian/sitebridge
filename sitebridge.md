@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.0.1 test build, stable version 4.1.0 · Private development**
+**5.0.2 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -12,7 +12,12 @@ Open work includes migration rehearsal on large sites, simpler hosting setup, me
 
 ## Release history
 
-### 5.0.1 test build ? 2026-12-30 ? feature/site-copy-and-pull
+### 5.0.2 test build - 2026-12-30 - feature/site-copy-and-pull
+
+- Corrected a memory exhaustion during browser downloads that could leave a tiny PHP error response with an .sbc filename. Clear removable buffers, reject incompatible handlers, declare the full length and flush 512 KiB chunks.
+- Re-export failed downloads. They contain no recoverable archive. Use matching builds at both ends. The nested-buffer test streamed 48 MiB under a 24 MiB limit on PHP 8.1 through 8.5. A full local admin-post HTTP download matched its declared 559,309,326 bytes and passed authenticated read-back. No staging import was performed.
+
+### 5.0.1 test build - 2026-12-30 - feature/site-copy-and-pull
 
 - Corrected a false positive for a quoted trigger enum label in an import history table. The actual schema and row data are preserved. Real database triggers remain unsupported.
 - Added a round-trip enum fixture and rejection check for an unquoted trigger. Use this build on both endpoints. The disposable database round trip passed. A separate full-size local export and authenticated read-back verified 76 tables and 19,675 files. Real server import is still pending. Keep 4.1.0 as stable.

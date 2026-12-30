@@ -304,11 +304,35 @@ function copy_download($input){
     $file=tmpfile();
     check($file!==false,'Private temporary storage unavailable.');
     lock_call(static fn()=>copy_export($file,trim($input['key']??'')));
-    rewind($file);
+    copy_stream_download($file);
+}
+function copy_stream_download($file){
+    $length=fstat($file)['size']??0;
+    check($length>28 && rewind($file) && fread($file,4)==='SBC1' && rewind($file),'The temporary archive is incomplete.');
+    // A page buffer can accumulate even small chunks and duplicate the archive on shutdown.
+    foreach(ob_get_status(true) as $buffer){
+        check(($buffer['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE)!==0,'An output handler prevents streaming. Disable page buffering for admin-post.php.');
+    }
+    while(ob_get_level()>0){
+        check(ob_end_clean(),'Cannot clear the download buffer.');
+    }
+    if(ini_get('zlib.output_compression'))ini_set('zlib.output_compression','0');
+    check(!headers_sent() && !ini_get('zlib.output_compression'),'Output already started or compression is still active. Check server output settings.');
     nocache_headers();
+    header('Cache-Control: private, no-store, no-transform');
+    header('X-Accel-Buffering: no');
+    header('Content-Length: '.$length);
     header('Content-Type: application/octet-stream');
     header('Content-Disposition: attachment; filename="sitebridge-'.gmdate('Ymd-His').'.sbc"');
-    fpassthru($file);
+    // With a fixed Content-Length the browser can detect interrupted transfers.
+    $remaining=$length;
+    while($remaining>0 && !connection_aborted()){
+        $chunk=fread($file,min(524288,$remaining));
+        if($chunk===false || $chunk==='')break;
+        echo $chunk;
+        $remaining-=strlen($chunk);
+        flush();
+    }
     fclose($file);
     exit;
 }
