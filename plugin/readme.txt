@@ -3,7 +3,7 @@ Tags: deployment, staging, github, backups
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 4.0.0
+Stable tag: 4.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -18,7 +18,7 @@ A Git commit starts your own pipeline. Configure server deployment, health check
 == Installation ==
 
 1. Install and activate on each site. Never activate a second copy when the must-use edition is already installed. Use OpenSSL, Sodium, stable WordPress salts, MySQL-compatible named locks and HTTPS. Localhost development can use HTTP. Back up first.
-2. Configure a repository with existing staging and production branches, screen branch permissions, protect workflow changes and configure the matching Actions workflows. Keep SSH secrets in separate GitHub environments. Require production approval. Include only reviewed code in the repository.
+2. Pair content in Connections first. Changing the target requires confirming your GitHub connection again. Configure a repository with existing staging and production branches, screen branch permissions, protect workflow changes and configure the matching Actions workflows. Keep SSH secrets in separate GitHub environments. Require production approval. Include only reviewed code in the repository.
 3. On local, open Tools > Deployment Manager > GitHub. Click Connect GitHub. Create the suggested private app using your GitHub account, install on Only select repositories and select one repository. Return and choose Local to staging and the workflow filename. Each app needs a repository owned by the GitHub account creating it. Organization-owned repositories may require a separate owner registration.
 4. Review changed files in Overview and approve Push to Staging. Verify the Actions result and the actual staging site. The GitHub API commits directly to the remote repository. Synchronize any separate Git checkout before using Git manually again.
 5. Configure a separate private app on staging. Select Staging to production only after the production workflow and backup receiver are in place. Push to Production requires the latest staging run to succeed and the managed files to match. SiteBridge copies matching Git blobs to the production tree. It does not merge workflow changes. Check approval rules, health checks and branch protections independently.
@@ -44,7 +44,14 @@ GitHub Privacy: https://docs.github.com/en/site-policy/privacy-policies/github-g
 
 Your chosen WordPress destination receives signed comparison requests containing configuration fingerprints, plugin and version details, content identifiers and field hashes. Approved transfers include selected records and media. These requests use your configured domain. Check its privacy policy before connecting. No central SiteBridge service is used. Deactivating the plugin retains configuration, recovery history and diagnostics. Disconnect integrations before uninstalling.
 
+== Workflow setup ==
+
+After GitHub authorization, open Setup to generate a workflow using the existing release branch. The optional review branch requires temporary Workflows write access. Grant it only during setup, approve the installation change and revoke it afterwards. Copying the preview into GitHub avoids granting this permission. Review existing CI triggers before creating any branch. Merging can deploy immediately. Use the separate SiteBridge recovery kit for this SSH workflow or configure your own pipeline. The Pull ZIP button downloads a snapshot from GitHub to your browser. It does not update your checkout.
+
 == Changelog ==
+
+= 4.1.0 =
+* Added guided setup, workflow previews and review branches, snapshot downloads and a release dashboard.
 
 = 4.0.0 =
 * Added site-specific private GitHub App registration, release previews, staging promotion and code rollback.
