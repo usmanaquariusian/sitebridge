@@ -1,6 +1,6 @@
 # SiteBridge workflow and recovery guide
 
-**5.1.2 test build**. The stable tag remains v4.1.0. Open **Tools → Deployment Manager**. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.1.3 test build**. The stable tag remains v4.1.0. Open **Tools → Deployment Manager**. See [sitebridge.md](sitebridge.md) for evidence and limitations.
 
 ## Start here
 
@@ -20,6 +20,10 @@ Save the private key first. Choose a new file in the save dialog. Keep this tab 
 
 On replacement, protected MU text files up to 4 MiB with only Windows/Linux line ending differences stay unchanged. Deploy real source changes separately. Keep managed directories protected. Existing 5.0.2 and 5.1.0 backups remain compatible.
 
+## Restore panel in 5.1.3
+
+Choose the method before selecting a file. Changing methods reloads the form. Verify the destination under the highlighted method. Choose the encrypted file and enter its original key. Review each confirmation, type the destination exactly and enter REPLACE for an existing site. Earlier 5.1.2 backups remain compatible.
+
 ## Recovery checks in 5.1.2
 
 The preflight loads the homepage before recording file hashes. Replacement reads and verifies the entire archive, including earlier 5.0.2, 5.1.0 and 5.1.1 backups. It leaves uploads/elementor/css/*.css and uploads/elementor/design-system-sync/design-system-sync.css to Elementor. Its cache is cleared after switching and on rollback. Media, screenshots, fonts and source files keep their conflict checks. Fresh installs retain the original file handling.
@@ -29,7 +33,7 @@ If recovery reports a changed file, review the relative path, pause edits or bac
 ## Replace an existing staging site
 
 1. Keep staging private and stop outside writes. Take and verify an independent database and filesystem backup. Allow enough storage for the encrypted upload, staged files, old database and recovery records. Configure WP_ENVIRONMENT_TYPE as staging on the actual test host. Disable external object caching, real payments, emails, scheduled jobs and webhooks. Never relabel a live site.
-2. Install standalone 5.1.2 on the receiver. It accepts the original 5.0.2 .sbc format with its matching private key. WordPress version and database prefix must match. The source URL must differ. Existing paired sites are supported. Resolve pending deployments first.
+2. Install standalone 5.1.3 on the receiver. It accepts the original 5.0.2 .sbc format with its matching private key. WordPress version and database prefix must match. The source URL must differ. Existing paired sites are supported. Resolve pending deployments first.
 3. Open Site copy and choose Replace existing website. Verify the target, enter REPLACE and the full URL, select the backup and key, confirm isolation and submit. Keep this tab open. Sign back in with the source administrator. This replaces users, posts, settings, orders and other prefixed tables. It does not merge newer data. URLs are rewritten and destination configuration is retained. The matching incoming trust is retained. Reauthorize outbound connections separately.
 4. The plugin reads the archive into staged tables and private temporary storage. Incoming matching paths are replaced when different. Files absent from the archive stay on disk, so review stale plugins, uploads and MU files. Linked or conflicting read-only paths block replacement. It keeps the old tables outside the active prefix and a separate table of prior file bytes. Secure these as sensitive data.
 5. Check site health, accounts, content, assets and environment-specific integrations. To reverse, isolate writes again, open Site copy, expand Roll back website, enter the exact address and ROLL BACK and confirm. It switches back to the old users and database. Later transactions stop being live. Later file conflicts and schema changes may require host intervention. Retained tables are not automatically purged.

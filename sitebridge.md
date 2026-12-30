@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.1.2 test build, stable version 4.1.0 · Private development**
+**5.1.3 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,10 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.1.3 test build - 2026-12-30 - feature/site-copy-and-pull
+
+Attach the restore panel to the selected method. Group backup and key fields, show the destination and provide full-row confirmation controls. Existing verification and rollback requirements stay in effect. Chrome previews passed at 365 and 1070 pixels for both modes. Disposable WordPress tests covered fresh restore, replacement, conflicts and rollback. Staging restore remains pending.
 
 ### 5.1.2 test build - 2026-12-30 - feature/site-copy-and-pull
 
