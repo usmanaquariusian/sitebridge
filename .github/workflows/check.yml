@@ -1,0 +1,25 @@
+name: Check standalone packages
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source and build both ZIPs
+        run: python3 build.py
+      - name: Keep packages for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: sitebridge-packages
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
