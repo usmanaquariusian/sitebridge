@@ -24,8 +24,16 @@ The first run caught a browser bug. A hidden WordPress input named action shadow
 
 Both editions passed this sequence. In the directory edition, a destination edit through the authenticated WordPress REST API blocked rollback and remained visible on the public page. After the fixture restored the reviewed revision, rollback succeeded. The streamed export wrote 11,493,808 bytes with the SBC1 header. The browser used a temporary file in its private storage in place of the operating system file picker. The separate migration tests cover archive restoration.
 
+## Cross-host GitHub Actions rehearsal
+
+The [two-host run](https://github.com/usmanaquariusian/sitebridge/actions/runs/52932338332) built the full plugin from the same 5.5.0 source on two separate Ubuntu runners. Each ran a fresh WordPress 6.5 installation with its own MySQL database and HTTP server. Only a synthetic theme stylesheet was tracked for delivery on a temporary test branch. The test workflow and fixture are excluded from the plugin and main branch.
+
+The sender used SiteBridge to preview one change and create commit `f1ed3d8ee36a24419cdfc3c10ee8cc3b64897123` via the GitHub API. The read-only receiver started with the original files. It rejected a conflicting local edit, then pulled the exact revision after the fixture restored its baseline. The test verified the served stylesheet before and after the pull and again after local undo. It also checked that undo left the GitHub head unchanged and the timeline recorded the three outcomes.
+
+An earlier run exposed an incorrect content URL during installation in the disposable environment. The final test set the fixture's public URL before WordPress bootstrap and required a successful baseline fetch before pushing. The plugin's URL handling was unchanged.
+
 ## Remaining validation
 
-Both sites ran on the same machine. Verify routing, TLS, timeouts and recovery on separate hosts before a real release. GitHub tests still use simulated responses. A live GitHub App push and pull needs its own authorized test repository. Multiple administrators, constrained PHP workers and independent host backups remain outside this rehearsal.
+The test injected short-lived Actions installation tokens at the token exchange and supplied test connection settings. All repository reads and writes used GitHub. Private App setup, manual pairing through the browser, production promotion, separate-host Standard HTTPS routing, limited PHP workers and independent host backups still require separate checks.
 
 No deployment to an existing website, public release, independent security audit or directory submission is included.

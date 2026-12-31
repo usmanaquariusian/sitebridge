@@ -14,7 +14,7 @@ Open work includes migration rehearsal on large sites, simpler hosting setup, me
 
 ### 5.5.0 development build
 
-Corrected the browser submission URL for progress-enabled operations and streamed backups when WordPress supplies a hidden action field. Home adds a deployment path, scoped preview, content batch selection and a local timeline. See [verification](docs/testing-5.5.0.md).
+Verified a real GitHub push, conflict refusal, pull and local undo on separate Actions runners with job credentials. Corrected the browser submission URL for progress-enabled operations and streamed backups when WordPress supplies a hidden action field. Home adds a deployment path, scoped preview, content batch selection and a local timeline. See [verification](docs/testing-5.5.0.md).
 
 ### 5.4.0 · 2026-12-31
 
