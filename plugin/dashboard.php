@@ -288,6 +288,7 @@ function sb_environment($scan,$tab){
         echo '<p>'.esc_html($scan['error']?:'Connect a destination to compare sites.').'</p>';sb_link('connections','Standard settings');echo '</section>';return;
     }
     $db=$tab==='database';
+    if($db && !$scan['blocks'])display_panel();
     box($db?'Database review':'Environment',site().' → '.target());
     if($scan['blocks'])echo '<div class="sb-alert"><b>Before sending content</b><p>'.esc_html(implode(' ',$scan['blocks'])).'</p></div>';
     sb_link('plugins','Software updates');sb_link('github','Review code');sb_link($tab,'Refresh');

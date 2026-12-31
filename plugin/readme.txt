@@ -3,7 +3,7 @@ Tags: deployment, staging, github, backups
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 5.6.0
+Stable tag: 5.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -31,7 +31,7 @@ Open SiteBridge > Setup guide after activation. Confirm this site’s role and s
 
 
 1. Install the standalone ZIP on each single site with PHP 8.1+, OpenSSL, Sodium, zlib and a MySQL-compatible database with named locks. Keep HTTPS, stable salts and independent backups. Never load two editions simultaneously.
-2. Isolate staging with a matching WordPress version and database prefix. Version 5.6.0 accepts SiteBridge 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1, 5.3.0 through 5.3.2, 5.4.0, 5.5.0 and 5.6.0 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
+2. Isolate staging with a matching WordPress version and database prefix. Version 5.7.0 accepts SiteBridge 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1, 5.3.0 through 5.3.2, 5.4.0, 5.5.0, 5.6.0 and 5.7.0 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
 3. Open Export site and save the private key separately from your encrypted backup. Restore only trusted archives on a disposable destination. Sign in with the source administrator afterwards. Check vendor secrets and integrations. Never restore onto a working store.
 4. Use Settings > Standard to request a connection. In Notifications on the HTTPS receiver, verify the sender code and approve. Open Changes > Software for exact WordPress.org plugin releases. See Rollback for recent recovery points.
 5. Optionally authorize a separate GitHub App per site. Pick one private website repository. Connect receivers to matching tracked files on staging and production before editing. Choose read-only registration on live. Push from local, pull on staging, test, promote from staging and pull on live.
@@ -45,7 +45,7 @@ Site copy includes prefixed database tables, users, orders, settings, plugins, M
 
 Git compares supported UTF-8 files in the active theme and top-level must-use PHP files already tracked under wp-content. Supported extensions include PHP, CSS, JavaScript, HTML, Twig, JSON, SCSS and text. Custom paths can be added using the sitebridge_code_files filter for trusted managed files. Review binary assets, new files, deletions, symlinks, executable files, unrelated repository files and custom build systems separately. Limits include 4 MiB per file and 6 MiB per staging commit. A deployment branch containing unsupported tracked WordPress files can require separate review. Inspect all changes for confidential data before approving, especially in public repositories.
 
-Changes filters supported post fields. Preview up to 20 items with up to 10 MiB of new media per release. Confirm the destination Inbox and compare all content, embeds, scripts, identifiers and links before approval. New pages and posts are drafts. Match existing items by type and slug. Transfers include title, body, excerpt, featured image and supported Elementor fields. Products and templates must exist on the receiver. Standard content transfer does not copy orders, customers, payments, stock, arbitrary settings, custom tables, every builder field or complete databases. Menus, shortcodes, template references and other IDs may need manual reconciliation. Settings and schema checks are advisory. Complete native database migrations and plugin updates separately. Signed offline files are not encrypted. Protect and delete them after use.
+Changes filters supported post fields. Preview up to 20 items with up to 10 MiB of new media per release. Confirm the destination Inbox and compare all content, embeds, scripts, identifiers and links before approval. New pages and posts are drafts. Match existing items by type and slug. Transfers include title, body, excerpt, featured image and supported Elementor fields. Products and templates must exist on the receiver. Standard content transfer does not copy orders, customers, payments, stock, arbitrary settings, custom tables, every builder field or complete databases. Existing block menus, synced patterns, static Elementor template references and selected block media can be mapped. Check classic menus and shortcodes manually. Approved ACF fields on pages and posts require a developer allowlist. Changes > Database can send one display format, posts-per-page count or existing Text widget for review. Rollback retains the previous display value. Complete native database migrations and plugin updates separately. Signed offline files are not encrypted. Protect and delete them after use.
 
 == Recovery ==
 
@@ -70,6 +70,10 @@ Full backups can contain customer records, password hashes, form submissions and
 For Advanced automation, open Settings > CI/CD to generate a workflow using the existing release branch. The optional review branch requires temporary Workflows write access. Grant it only during setup, approve the installation change and revoke it afterwards. Copying the preview into GitHub avoids granting this permission. Review existing CI triggers before creating any branch. Merging can deploy immediately. Use the separate SiteBridge recovery kit for this SSH workflow or configure your own pipeline. The Download ZIP button downloads a snapshot from GitHub to your browser. It does not update your checkout.
 
 == Changelog ==
+
+= 5.7.0 =
+* Map selected block and Elementor references and opt-in ACF values. Send display settings and Text widgets for approval and rollback.
+* Review field differences since the last successful content apply. Confirm destination edits individually before replacement.
 
 = 5.6.0 =
 * Schedule and verify private restore points, reuse unchanged file blocks and recover selected content or images.

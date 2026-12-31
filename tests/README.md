@@ -1,8 +1,16 @@
 # Disposable integration check
 
-## Both 5.6.0 ZIPs
+## Optional WooCommerce rehearsal
+
+Use the same isolated CLI database setup below with a clean WordPress core supported by your WooCommerce package. Create a disposable database named after a new base matching `sbt_[a-f0-9]{12}` with suffix `_b`. Run `php tests/integration.php store-init BASE CORE_PATH REPO_PATH`. Copy the trusted WooCommerce plugin into the new system temporary folder `BASE_b/plugins/woocommerce`. Run the same command with `store-install`, then `store`, in separate PHP processes to load the newly installed roles and tables. The test creates synthetic products, customers and orders. Drop that database and remove only its disposable temporary folder when done. No store package is distributed here.
+
+## Both 5.7.0 ZIPs
 
 The backup fixture covers restricted access, scheduled execution without a logged-in user, incremental storage, corruption and wrong-key rejection, selective restore, newer edits, retention and independent snapshots. The ZIP runner extracts the recovery kit and invokes it without WordPress. For a local offsite test with rclone installed, run `python tests/check-offsite.py`. It uses a temporary local remote and no cloud account.
+
+The reference fixture checks linked blocks, serialized URL lengths, an ACF field stub, rejected metadata changes, display values, widget preservation and automatic recovery after a failed probe.
+
+The synchronization fixture exercises paired hashes, different featured image IDs, independent edits on both sites, stale and missing decisions, converging edits, deleted pages and clearing a first baseline.
 
 The target fixture exercises Home, unavailable comparisons, conflict pauses, the content batch limit, timeline privacy, clearing and retention. Full-edition verification also tests simulated GitHub failures, successful pull, the matching restore point and undo. Run the separate software fixture for the plugin update and recovery timeline.
 
