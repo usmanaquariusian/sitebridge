@@ -56,6 +56,8 @@ function sb_publish_pin($c,$file,$version,$input){
     $stage=$c['stage'];$branch=sb_branch($c,$stage);
     $token=gh_token($c['installation'],$c['repo'],true);
     $head=gh_tip($c,$token,$stage);
+    if(isset($c['role']))automation_manual_guard(gh_index($c,$token,$head)[2],$stage);
+    elseif(!empty($c['target']))automation_destination($c,send('scan',[]));
     $bytes=sb_pin_bytes($file,$version);
     if($stage==='production'){
         check(($input['production']??'')==='production','Type production to promote.');

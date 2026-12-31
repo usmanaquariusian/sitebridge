@@ -1,6 +1,32 @@
 # SiteBridge workflow and recovery guide
 
-**5.7.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.8.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## 5.8.0 GitHub automation
+
+### Select one delivery path
+
+Use a private website repository and separate staging and live branches. For manual delivery, open Settings → GitHub → Switch manual branches. Choose existing branches and preview. Check the displayed commit IDs and file differences. The preview expires after ten minutes. A receiving branch must match the site's verified baseline. Undoing an older pull restores its previous mapping. Switching changes the local mapping only.
+
+Advanced uses Settings → GitHub → Change branches or workflow. Check that the selected active workflow actually listens on the chosen branch. Pair both sites on this version before using Advanced with a Standard destination. SiteBridge checks the paired receiver for manual delivery. Manual mode blocks standard release workflow names such as staging.yml and production.yaml on the respective managed branches. Inspect other workflow names, external services and unpaired destinations yourself. Never run two delivery systems against the same files.
+
+### Enable staging on push
+
+1. Configure the external receiver and independent recovery first. Protect the GitHub environment, branch, workflows and deployment secrets. Require production approval in GitHub and restrict the production environment to its intended branch.
+2. Preview under Settings → CI/CD. Verify every path, environment name, receiver address and health check. A reviewed setup branch requires temporary Contents and Workflows write access from the app installation. The plugin checks the requested token permissions before writing. You can copy the YAML manually. Remove additional workflow access after setup.
+3. Merge the reviewed file through GitHub. The new staging workflow stops before checkout if the variable `SITEBRIDGE_AUTO_STAGING` is absent or differs from `true`. Define it in the staging environment only, with no inherited repository or organization setting. Existing workflows retain their existing triggers. Disable automation in GitHub before changing delivery method.
+4. Push a small reviewed change. Check the actual workflow run and site. GitHub settings and credentials stay on the appropriate host. SiteBridge never installs an SSH receiver via a webhook.
+5. When promoting, inspect the staging commit and type `production`. Advanced checks for a successful push workflow on that exact staging head. Manual promotion checks the verified pulled staging head. Both compare the proposed production wp-content paths and Git blob IDs against staging. The production commit preserves production-specific files outside wp-content and has its own commit ID. The generated workflow archives its fixed file list. Re-review both file lists whenever tracked paths change.
+
+### Require a second code reviewer
+
+On the sending site, the host may define `SITEBRIDGE_REVIEWER_ID` as the numeric ID of a separate administrator with installation and update permissions. An administrator opens Changes → GitHub and requests approval. Only the designated administrator can approve that exact preview, within one hour. Review in Notifications, then open the live preview and confirm. A stale preview must be cancelled and requested again. Either participant can cancel. This covers SiteBridge code pushes. Plugin version requests, rollback, direct GitHub writes and content approvals keep their separate controls. Enforce organization policy independently in GitHub.
+
+### Optional events and notifications
+
+- On a reachable HTTPS site configure a unique random `SITEBRIDGE_WEBHOOK_SECRET` with at least 32 characters in host configuration. Use a separate secret for each site. In the repository webhook settings, enter the URL shown under Settings → GitHub, select JSON, turn on TLS verification and subscribe to push and workflow run events. Follow [GitHub delivery validation](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries). Do not expose a private development site to receive events.
+- Notifications lists signed branch pushes and completed matching Advanced push runs. The endpoint accepts up to 2 MiB. It stores the latest 100 event summaries, including delivery and body fingerprints for duplicate checks. It discards the raw request. Redeliver a busy response from GitHub. A duplicate outside this window can reappear. Always refresh the actual branch before acting.
+- Optional alerts use WP-Cron. Email goes to the designated reviewer or the administrator who enabled it. To enable Slack, configure `SITEBRIDGE_SLACK_WEBHOOK` with a dedicated incoming webhook on the host. Treat it as a password. Select channels under Settings → GitHub. Messages include environment, operation and result, sometimes a short commit ID. Alerts are best effort. No messages are sent by default. Clear the checkboxes to disable them. Rotate exposed secrets at the provider.
 
 ## 5.7.0 content conflicts
 

@@ -10,10 +10,11 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.7.0';
+const VER = '5.8.0';
 const MANUAL_DELIVERY = true;
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/sync.php';
+require_once __DIR__.'/automation.php';
 require_once __DIR__.'/backups.php';
 require_once __DIR__.'/replace.php';
 if(MANUAL_DELIVERY)require_once __DIR__.'/pull.php';
@@ -427,6 +428,8 @@ function gh_token($installation,$repo=0,$write=false,$setup=false){
     if($repo)$body['repository_ids']=[(int)$repo];
     $r=gh_request('POST','/app/installations/'.(int)$installation.'/access_tokens',gh_jwt(),$body);
     check(!empty($r['token']),'Installation token unavailable.');
+    if($setup)check(($r['permissions']['workflows']??'')==='write' && ($r['permissions']['contents']??'')==='write',
+        'Approve temporary Workflows and Contents write access on the GitHub App installation first.');
     return $r['token'];
 }
 function gh_discover(){
@@ -473,13 +476,17 @@ function gh_run($c,$token,$branch,$sha){
     $r=gh_api($c,$token,'GET','/actions/workflows/'.rawurlencode($c[$branch.'_workflow']).'/runs?branch='.sb_branch($c,$branch).'&event=push&head_sha='.$sha.'&per_page=1');
     $run=$r['workflow_runs'][0]??[];
     if(!$run)return ['status'=>'No matching push run','url'=>'https://github.com/'.$c['name'].'/actions'];
-    check(($run['head_sha']??null)===$sha && ($run['head_branch']??null)===sb_branch($c,$branch),'Wrong workflow run.');
+    check(($run['head_sha']??null)===$sha && ($run['head_branch']??null)===sb_branch($c,$branch) &&
+        ($run['event']??null)==='push' && ($run['head_repository']['id']??null)===$c['repo'],'Wrong workflow run.');
     return ['status'=>$run['conclusion']??$run['status'],'url'=>'https://github.com/'.$c['name'].'/actions/runs/'.(int)$run['id']];
 }
 function gh_index($c,$token,$oid){
     $commit=gh_api($c,$token,'GET','/git/commits/'.$oid);
     $tree=gh_oid($commit['tree']['sha']??null);
-    $listing=gh_api($c,$token,'GET','/git/trees/'.$tree.'?recursive=1');
+    return gh_tree_index($c,$token,$tree);
+}
+function gh_tree_index($c,$token,$tree){
+    $listing=gh_api($c,$token,'GET','/git/trees/'.gh_oid($tree).'?recursive=1');
     check(isset($listing['tree']) && empty($listing['truncated']),'The GitHub tree is too large to verify.');
     $files=[];
     foreach($listing['tree'] as $item){
@@ -520,7 +527,8 @@ function gh_read($path){
 function gh_preview($c,$token){
     $branch=$c['stage'];
     $head=gh_tip($c,$token,$branch);
-    [$base,$files]=gh_index($c,$token,$head);
+    [$base,$files,$pathsInRepo]=gh_index($c,$token,$head);
+    if(isset($c['role']))automation_manual_guard($pathsInRepo,$branch);
     $source=$branch==='production'?gh_tip($c,$token,'staging'):$head;
     $tracked=$branch==='production'?gh_index($c,$token,$source)[1]:$files;
     $paths=gh_sources();
@@ -586,7 +594,7 @@ jobs:
     timeout-minutes: 12
     environment: __ENV__
     steps:
-      - uses: actions/checkout@v4
+__ENABLE__      - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Check and package approved files
@@ -617,6 +625,14 @@ __FILES__
           ssh -T -i "$key" -p "${PORT:-22}" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" -- "$REMOTE" sitebridge < "$RUNNER_TEMP/release.tar"
 
 YAML;
+    $guard=<<<'GATE'
+      - name: Require staging automation opt-in
+        env:
+          ENABLED: ${{ vars.SITEBRIDGE_AUTO_STAGING }}
+        run: |
+          test "$ENABLED" = "true" || { echo "Set SITEBRIDGE_AUTO_STAGING to true in the staging environment after setup."; exit 1; }
+GATE;
+    $template=str_replace('__ENABLE__',$stage==='staging'?$guard."\n":'',$template);
     $yaml=str_replace(['__ENV__','__FILES__','__BRANCH__'],[$stage,"            '".implode("'\n            '",$paths)."'",$branch],$template);
     return compact('r','stage','branch','head','tree','paths','yaml');
 }
@@ -625,6 +641,7 @@ function workflow_propose($input){
     $r=gh_discover();
     $p=workflow_plan($r,$input['stage']??'',$input['branch']??null);
     check(hash_equals(digest($p),$input['ticket']??''),'Repository or files changed. Review again.');
+    check(!empty($input['prepared']),'Confirm the external host and environment are ready.');
     $stage=$p['stage'];
     $branch='sitebridge-setup-'.$stage.'-'.substr(digest($p),0,10);
     $token=gh_token($r['installation'],$r['repo'],true,true);
@@ -645,12 +662,14 @@ function setup_page(){
         $c=gh_config();
         box('Automatic code delivery',$c['name'].' → '.sb_branch($c,$c['stage']).' · '.$c[$c['stage'].'_workflow']);
         echo '<p>Push reviewed code from Changes → GitHub. Actions runs the workflow on the selected branch. Check its result before sending content. Plugin version requests require approval on the receiver.</p>';
+        if($c['stage']==='staging')echo '<p>For workflows generated since 5.8, enable the staging environment variable <code>SITEBRIDGE_AUTO_STAGING</code> only after verifying the receiver, recovery plan and environment secrets. Set it to <code>true</code> to allow deployment on push.</p>';
         sb_link('github','Review changes',true);
         echo '<a class="button" href="'.esc_url('https://github.com/'.$c['name'].'/actions').'">View Actions</a></section>';
         return;
     }
     box('2 · Configure the server once','Use the Linux recovery kit or your hosting provider’s deployment system. The generated workflow requires the kit’s restricted SSH receiver, an exact file list, external backups and health checks.');
     echo '<p>In GitHub, protect the matching environment and limit it to its branch. Require approval for production. Set SITEBRIDGE_KEY, SITEBRIDGE_TARGET, SITEBRIDGE_KNOWN_HOSTS and optionally SITEBRIDGE_PORT there. Never enter SSH secrets here.</p></section>';
+    echo '<section><h2>Enable staging after setup</h2><p>New staging workflows stop before checkout until you set the GitHub staging environment variable <code>SITEBRIDGE_AUTO_STAGING</code> to <code>true</code>. Disable manual pulls first. Existing workflows keep their current behavior.</p></section>';
     box('3 · Generate a GitHub Actions workflow','Skip this if you already have a deployment workflow. Install your private GitHub App on one repository first. Previewing reads the selected branch.');
     try{
         gh_ready();
@@ -666,6 +685,7 @@ function setup_page(){
                 echo '<h3>'.esc_html($r['name'].' / '.$p['branch'].' · '.substr($p['head'],0,10)).'</h3><p>Copy this list into the receiver configuration under files.</p><pre>'.esc_html(json($p['paths'])).'</pre><p>Review or copy .github/workflows/'.esc_html($p['stage']).'.yml</p><textarea readonly rows="12" class="large-text code" aria-label="Generated workflow">'.esc_textarea($p['yaml']).'</textarea>';
                 echo '<p>For automatic creation, temporarily enable Workflows read and write in <a href="'.esc_url('https://github.com/settings/apps/'.opt('gh_app')['slug'].'/permissions').'">GitHub App permissions</a> and approve the installation update. This gives the app power to change workflows. Remove this permission afterwards. Alternatively copy the YAML into GitHub yourself.</p>';
                 form('gh_propose','setup',digest($p));
+                echo '<p><label><input type="checkbox" required name="prepared" value="1"> I configured the receiver, backup, health check and protected GitHub environment with its SSH secrets.</label></p>';
                 echo '<input type="hidden" name="branch" value="'.esc_attr($p['branch']).'"><input type="hidden" name="stage" value="'.esc_attr($p['stage']).'"><label><input type="checkbox" required name="confirm" value="1"> Create a separate setup branch. Existing CI may run on new branches.</label><br>';
                 submit('Create workflow for review');
             }
@@ -679,18 +699,19 @@ function gh_execute($input){
     gh_ready();
     $action=$input['do'];
     if($action==='gh_propose'){
-        check(!manual_config(),'Keep automatic workflows separate from manual pulls.');
+        check(!opt('manual'),'Keep automatic workflows separate from manual pulls.');
         return workflow_propose($input);
     }
     if($action==='gh_disconnect'){
         check(!opt('pull_journal') && (MANUAL_DELIVERY || !opt('pull_backup')),'Finish recovery and review existing restore points in the original edition before disconnecting.');
         check(!empty($input['confirm']),'Confirm disconnection.');
         forget('manual');forget('pull_backup');
-        forget('gh_config');forget('gh_app');
+        forget('gh_config');forget('gh_app');forget('gh_events');forget('gh_review');forget('automation_alerts');
         event('Local GitHub authorization removed.');
         return 'Local key removed. Uninstall or delete the app in GitHub to revoke access there.';
     }
     if($action==='gh_pair'){
+        check((opt('gh_review')['expires']??0)<time(),'Cancel the pending code request before changing delivery settings.');
         check(empty(opt('gh_app')['readonly']) && !opt('manual'),'Use a sender app and disconnect manual mode before enabling automatic delivery.');
         $r=gh_discover();
         check(hash_equals(digest($r),$input['ticket']??'') && !empty($input['confirm']),'Repository selection changed or was not confirmed.');
@@ -709,7 +730,10 @@ function gh_execute($input){
             gh_tip($c,$token,$branch);
             $c[$branch.'_workflow']=$workflow;
         }
+        if($stage==='production')check($c['production_workflow']!==$c['staging_workflow'],'Use separate staging and production workflows.');
+        if($c['target'])automation_destination($c,send('scan',[]));
         save('gh_config',$c);
+        forget('gh_review');
         event('Connected GitHub repository for '.$stage);
         return 'Connected to '.$c['name'].' on '.sb_branch($c,$stage).'. Open Changes → GitHub to review code changes.';
     }
@@ -721,6 +745,7 @@ function gh_execute($input){
         check(!opt('recovery') && (opt('pending')['expires']??0)<time(),'Resolve incoming content first.');
         if($c['target']){
             $reply=send('scan',[]);
+            automation_destination($c,$reply);
             check(!$reply['pending'] && !$reply['recovery'],'Review the destination Inbox or recovery first.');
         }
     }
@@ -730,6 +755,8 @@ function gh_execute($input){
         check($last && $last['origin']===digest($c) && hash_equals(digest($last),$input['ticket']??'') && $last['label']!=='Rollback','Restore point changed.');
         $head=gh_tip($c,$token,$c['stage']);
         check($last['new']===$head,'New commits detected. Review them on GitHub before rollback.');
+        if(isset($c['role']))automation_manual_guard(gh_index($c,$token,$head)[2],$c['stage']);
+        elseif($c['target'])automation_destination($c,send('scan',[]));
         $current=gh_api($c,$token,'GET','/git/commits/'.$head);
         check(($current['parents'][0]['sha']??'')===$last['old'],'Release ancestry changed.');
         return gh_commit($c,$token,$head,gh_oid($current['tree']['sha']),$last['tree'],'Rollback',$last['count']);
@@ -737,6 +764,7 @@ function gh_execute($input){
     check($action==='gh_push','Unknown GitHub action.');
     $p=gh_preview($c,$token);
     check(hash_equals(digest([$c,$p]),$input['ticket']??''),'The reviewed files or branch changed. Review again.');
+    check(automation_may_push($c,$p),'Request approval from the designated code reviewer for these exact changes.');
     check($p['changed'] && !$p['missing'] && !$p['different'],'Resolve missing files or staging drift before deploying.');
     if($c['stage']==='production'){
         check(($input['production']??'')==='production','Type production to promote these files.');
@@ -757,7 +785,10 @@ function gh_execute($input){
         $entries[]=$entry;
     }
     $newTree=gh_api($c,$token,'POST','/git/trees',['base_tree'=>$p['base'],'tree'=>$entries]);
-    return gh_commit($c,$token,$p['head'],$p['base'],gh_oid($newTree['sha']??null),'Release',count($entries));
+    if($c['stage']==='production')automation_production($c,$token,$p['source'],$newTree['sha']??null);
+    $message=gh_commit($c,$token,$p['head'],$p['base'],gh_oid($newTree['sha']??null),'Release',count($entries));
+    forget('gh_review');
+    return $message;
 }
 
 function gh_panel($historyOnly=false){
@@ -788,7 +819,14 @@ function gh_panel($historyOnly=false){
                 $blocked=$blocked || $stageRun['status']!=='success';
             }
             if(!$c['private'])echo '<p><strong>Public repository. Pushed code will be visible to everyone.</strong></p>';
-            if(!$blocked && $p['changed']){
+            if(!$blocked && $p['changed'] && !automation_may_push($c,$p)){
+                if(automation_reviewer()===get_current_user_id())echo '<p>A different administrator must request approval for this exact preview first.</p>';
+                elseif((opt('gh_review')['expires']??0)>=time())sb_link('inbox','Review pending request');
+                else{
+                    form('auto_request','github',digest([$c,$p]));
+                    submit('Request code approval',true);
+                }
+            }elseif(!$blocked && $p['changed']){
                 form('gh_push','github',digest([$c,$p]));
                 if($c['stage']==='production')echo '<p><label>Type production to confirm promotion <input type="text" required pattern="production" name="production"></label></p>';
                 echo '<label><input type="checkbox" required name="confirm" value="1"> I reviewed these files and approve the '.esc_html($label).' branch update.</label><br>';
@@ -842,6 +880,7 @@ function gh_page(){
                 return;
             }
             if(manual_config()){
+                automation_switch_panel(manual_config());
                 echo '<p>Connected as <strong>'.esc_html(manual_config()['role']).'</strong> · '.esc_html(manual_config()['name'].' · '.sb_branch(manual_config(),'staging').' → '.sb_branch(manual_config(),'production')).'. Disconnect to change the role. Disconnecting removes the pull restore point.</p>';
                 if(!gh_config() && manual_config()['role']!=='production')echo '<p>Your content destination changed. Reconfirm the site role after disconnecting, before your next push.</p>';
                 return;
@@ -1270,7 +1309,7 @@ function accept_message($req,$offline) {
             check(!isset($data['display']),'Unexpected display data.');
             if(!$offline && $msg['action']==='software')return sb_receive_offer($data);
             if (!$offline && $msg['action']==='status')return comparison_status($data['items']??null);
-            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)(opt('recovery') || opt('display_journal') || opt('pull_journal') || opt('plugin_journal') || opt('replace_pending'))];
+            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'delivery'=>opt('manual')?'manual':'external','pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)(opt('recovery') || opt('display_journal') || opt('pull_journal') || opt('plugin_journal') || opt('replace_pending'))];
             check(!opt('recovery') && !opt('display_journal'),'Resolve recovery in Rollback first.');
             $here=inventory();
             preflight($data['sourceScan']??[],$here);
@@ -1540,6 +1579,7 @@ function operation($input) {
     $action=$input['do']??'';
     $slot='review_'.get_current_user_id();
     if(str_starts_with($action,'display_'))return display_action($input);
+    if(str_starts_with($action,'auto_'))return automation_action($input);
     if(str_starts_with($action,'backup_'))return backup_action($input);
     if($action==='guide_save')return guide_save($input);
     if(in_array($action,['pair_request','pair_decide'],true))return sb_pair_action($input);
@@ -1722,7 +1762,7 @@ add_filter('submenu_file',static function($selected){
 });
 add_action('admin_menu',static function(){
     if(!admin_ok())return;
-    $notifications=count(sb_invites())+count(sb_offers())+(int)((opt('pending')['expires']??0)>time());
+    $notifications=(int)((opt('gh_review')['expires']??0)>=time())+count(sb_invites())+count(sb_offers())+(int)((opt('pending')['expires']??0)>time());
     $label='SiteBridge'.($notifications?' <span class="awaiting-mod">'.$notifications.'</span>':'');
     add_menu_page('SiteBridge',$label,'manage_options',PAGE,__NAMESPACE__.'\\screen','dashicons-randomize',81);
     add_submenu_page(PAGE,'SiteBridge','Home','manage_options',PAGE,__NAMESPACE__.'\\screen');
@@ -1773,7 +1813,7 @@ function screen(){
     $badgeKey='sbd_badges_'.get_current_user_id();
     if(in_array($tab,['overview','changes'],true))set_transient($badgeKey,$badges['changes'],120);
     elseif(!in_array($tab,['checks','setup','plugins','database','content','send','waiting','connections','github'],true))$badges['changes']=(int)get_transient($badgeKey);
-    $badges['inbox']=(int)!empty($scan['branch']['incoming'])+count(sb_invites())+count(sb_offers())+(int)(bool)$pending;
+    $badges['inbox']=(int)((opt('gh_review')['expires']??0)>=time())+(int)!empty($scan['branch']['incoming'])+count(sb_invites())+count(sb_offers())+(int)(bool)$pending;
     echo '<div class="wrap sbd"><h1 class="screen-reader-text">SiteBridge</h1><style>
     .sbd{max-width:1080px}.sbd header{margin:18px 0;background:#142c3d;color:#fff;padding:24px;border-radius:10px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;overflow-wrap:anywhere}.sbd header small{display:block;color:#9dded2;letter-spacing:1.4px;margin-bottom:9px}.sbd header b{font-size:16px}
     .sbd section{background:white;border:1px solid #dce1e5;border-radius:9px;padding:22px;margin:16px 0;overflow-wrap:anywhere}.sbd section h2{margin:0 0 14px;font-size:17px}.sbd nav{display:flex;flex-wrap:wrap;gap:18px;border-bottom:1px solid #ccd4da}.sbd nav a{padding:10px 0;text-decoration:none;font-weight:600;color:#475866}.sbd nav a.active{color:#006c62;border-bottom:3px solid #087c70}.sbd code{overflow-wrap:anywhere}.sbd .button-primary{background:#006c62;border-color:#006c62}.sbd .list{max-height:420px;overflow:auto;margin:16px 0}.sbd td,.sbd th{overflow-wrap:anywhere}.sbd .button{margin-top:10px}.sbd input[type=text],.sbd input[type=url]{max-width:100%;width:660px}.sbd summary{cursor:pointer;padding:10px 0}.sbd pre{white-space:pre-wrap;max-height:300px;overflow:auto}
@@ -1804,6 +1844,8 @@ function screen(){
     if(in_array($tab,['overview','changes','github','plugins','inbox','history','content','send'],true))sb_progress_script();
     $flash='sbd_flash_'.get_current_user_id();
     if($f=get_transient($flash)){delete_transient($flash);echo '<div class="notice inline notice-'.($f[1]?'error':'success').'"><p>'.esc_html($f[0]).'</p></div>';}
+    if($tab==='gitsettings')automation_settings();
+    if($tab==='inbox')automation_inbox();
     if($tab==='guide')guide_screen($scan);
     elseif($tab==='setup'){
         if(manual_config()){sb_cards($scan);box('Manual pulls enabled','To enable automatic delivery, change the delivery method in GitHub settings first.');sb_link('gitsettings','GitHub settings');echo '</section>';}

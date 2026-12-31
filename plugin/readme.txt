@@ -3,7 +3,7 @@ Tags: deployment, staging, github, backups
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 5.7.0
+Stable tag: 5.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -31,7 +31,7 @@ Open SiteBridge > Setup guide after activation. Confirm this site’s role and s
 
 
 1. Install the standalone ZIP on each single site with PHP 8.1+, OpenSSL, Sodium, zlib and a MySQL-compatible database with named locks. Keep HTTPS, stable salts and independent backups. Never load two editions simultaneously.
-2. Isolate staging with a matching WordPress version and database prefix. Version 5.7.0 accepts SiteBridge 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1, 5.3.0 through 5.3.2, 5.4.0, 5.5.0, 5.6.0 and 5.7.0 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
+2. Isolate staging with a matching WordPress version and database prefix. Version 5.8.0 accepts SiteBridge 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1, 5.3.0 through 5.3.2, 5.4.0, 5.5.0, 5.6.0, 5.7.0 and 5.8.0 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
 3. Open Export site and save the private key separately from your encrypted backup. Restore only trusted archives on a disposable destination. Sign in with the source administrator afterwards. Check vendor secrets and integrations. Never restore onto a working store.
 4. Use Settings > Standard to request a connection. In Notifications on the HTTPS receiver, verify the sender code and approve. Open Changes > Software for exact WordPress.org plugin releases. See Rollback for recent recovery points.
 5. Optionally authorize a separate GitHub App per site. Pick one private website repository. Connect receivers to matching tracked files on staging and production before editing. Choose read-only registration on live. Push from local, pull on staging, test, promote from staging and pull on live.
@@ -55,6 +55,10 @@ A PHP plugin cannot run during a WordPress boot failure. Use an independent rele
 
 == External services ==
 
+Optional GitHub repository webhooks require HTTPS and a unique SITEBRIDGE_WEBHOOK_SECRET on the host. SiteBridge stores up to 100 delivery summaries with fingerprints. Webhooks cannot authorize deployment. New generated staging workflows require SITEBRIDGE_AUTO_STAGING set to true in GitHub after receiver setup. Protect production with a required GitHub environment reviewer.
+
+Optional release notices use WP-Cron and WordPress mail or Slack incoming webhooks. Enabling Slack requires SITEBRIDGE_SLACK_WEBHOOK on the host and administrator consent in Settings > GitHub. Notices send the environment, operation, result and sometimes a short commit ID to the selected channel. Slack terms https://slack.com/terms-of-service and privacy https://slack.com/privacy-policy apply. Disable notices in Settings > GitHub.
+
 GitHub is optional. Clicking Connect GitHub sends site and callback URLs, the requested permissions and a random state to GitHub. On approval SiteBridge exchanges the one-time registration code over HTTPS. It stores the app signing key encrypted using site-specific key material derived from WordPress salts. Keep salts separate from backups and restrict server access. Site administrators and code running on your server must be trusted. GitHub receives signed app requests, repository identifiers and API queries when you configure or open connected deployment screens. Approved staging releases send the reviewed code and commit metadata to GitHub. Production promotions use repository object IDs. Read-only production registration requests Contents read. Sender GitHub permissions include repository contents read/write, metadata and Actions read. The plugin does not need Windows Credential Manager or a personal access token. Disconnect locally and delete or uninstall the app on GitHub to revoke access. Reconnect after moving the site or changing its salts.
 GitHub Terms: https://docs.github.com/en/site-policy/github-terms/github-terms-of-service
 GitHub Privacy: https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement
@@ -70,6 +74,9 @@ Full backups can contain customer records, password hashes, form submissions and
 For Advanced automation, open Settings > CI/CD to generate a workflow using the existing release branch. The optional review branch requires temporary Workflows write access. Grant it only during setup, approve the installation change and revoke it afterwards. Copying the preview into GitHub avoids granting this permission. Review existing CI triggers before creating any branch. Merging can deploy immediately. Use the separate SiteBridge recovery kit for this SSH workflow or configure your own pipeline. The Download ZIP button downloads a snapshot from GitHub to your browser. It does not update your checkout.
 
 == Changelog ==
+
+= 5.8.0 =
+* Add signed GitHub events, manual branch previews, reviewer requests, deployment notices and production file verification.
 
 = 5.7.0 =
 * Map selected block and Elementor references and opt-in ACF values. Send display settings and Text widgets for approval and rollback.
