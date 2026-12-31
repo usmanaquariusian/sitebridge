@@ -1,6 +1,8 @@
 # Disposable integration check
 
-## Both 5.4.0 ZIPs
+## Both 5.5.0 ZIPs
+
+The target fixture exercises Home, unavailable comparisons, conflict pauses, the content batch limit, timeline privacy, clearing and retention. Full-edition verification also tests simulated GitHub failures, successful pull, the matching restore point and undo. Run the separate software fixture for the plugin update and recovery timeline.
 
 Build with `python build.py`. Download [WordPress 6.5](https://wordpress.org/wordpress-6.5.zip) for the isolated CLI fixture. The runner verifies a pinned SHA-256 before extraction. Select a disposable database server on loopback. Set SB_TEST_USER, SB_TEST_PORT and SB_TEST_PASSWORD in the environment. The account needs privileges to create and drop random test databases. Never point tests at application credentials or a production server.
 

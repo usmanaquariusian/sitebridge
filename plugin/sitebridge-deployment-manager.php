@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SiteBridge Deployment Manager
  * Description: Review signed content changes between WordPress sites. Includes Elementor support, private diagnostics and restore points.
- * Version: 5.4.0
+ * Version: 5.5.0
  * Update URI: false
  * Requires at least: 6.5
  * Requires PHP: 8.1

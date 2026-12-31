@@ -10,13 +10,14 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.4.0';
+const VER = '5.5.0';
 const MANUAL_DELIVERY = true;
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/replace.php';
 if(MANUAL_DELIVERY)require_once __DIR__.'/pull.php';
 require_once __DIR__.'/workspace.php';
 require_once __DIR__.'/dashboard.php';
+require_once __DIR__.'/deployment.php';
 require_once __DIR__.'/software.php';
 require_once __DIR__.'/guide.php';
 
@@ -541,10 +542,12 @@ function gh_receipt($c,$old,$base,$new,$label,$count){
 }
 function gh_commit($c,$token,$head,$base,$tree,$label,$count){
     check($tree!==$base,'No code changes to deploy.');
+    DeploymentRun::phase('Create commit',$count);
     $created=gh_api($c,$token,'POST','/git/commits',['message'=>'SiteBridge '.esc_html($label).' · '.$count.' files','tree'=>$tree,'parents'=>[$head]]);
     $new=gh_oid($created['sha']??null);
     check(gh_tip($c,$token,$c['stage'])===$head,'Branch changed during review. Scan again.');
     $ref=gh_api($c,$token,'PATCH','/git/refs/heads/'.sb_branch($c,$c['stage']),['sha'=>$new,'force'=>false]);
+    DeploymentRun::phase('Verification');
     check(($ref['object']['sha']??null)===$new,'Verify the branch on GitHub before retrying.');
     gh_receipt($c,$head,$base,$new,$label,$count);
     if(isset($c['role']))return 'Pushed '.substr($new,0,10).'. Open GitHub on the receiving site to review and pull.';
@@ -1036,9 +1039,11 @@ function change_list($target) {
     } catch(\Throwable $e) {
         $warning='Destination check unavailable. Showing local changes since the last submission. Approval status is unknown. '.($e instanceof Notice?$e->getMessage():'Check the connection.');
     }
-    $counts=['changes'=>0,'send'=>count($rows),'waiting'=>0];
+    $counts=['changes'=>0,'send'=>count($rows),'waiting'=>0,'conflicts'=>0];
     foreach($rows as $id=>&$info) {
         $status=$remote[$id]['state']??'offline';
+        $info['conflict']=in_array($status,['blocked','newer'],true) || ($status==='different' && $info['local']==='Unchanged');
+        if($info['conflict'])++$counts['conflicts'];
         $info['state']=match($status) {
             'same'=>'In sync','new'=>'New','unapplied'=>'Not applied','waiting'=>'Awaiting approval','newer'=>'Changed since submission',
             'blocked'=>'Check permalink or template',
@@ -1182,7 +1187,7 @@ function accept_message($req,$offline) {
             $data=$msg['data'];
             if(!$offline && $msg['action']==='software')return sb_receive_offer($data);
             if (!$offline && $msg['action']==='status')return comparison_status($data['items']??null);
-            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)opt('recovery')];
+            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)(opt('recovery') || opt('pull_journal') || opt('plugin_journal') || opt('replace_pending'))];
             check(!opt('recovery'),'Resolve recovery in History first.');
             $here=inventory();
             preflight($data['sourceScan']??[],$here);
@@ -1351,6 +1356,7 @@ function apply_release($ticket,$reviewed=false) {
     check(!$plan['review'] || $reviewed,'Review environment differences first.');
     $pkg=$d['package'];
     check(inspect($pkg)===$d['state'],'Content changed after preview. Discard and preview again.');
+    DeploymentRun::phase('Backup',count($pkg['rows']));
     $backup=['date'=>gmdate('Y-m-d H:i:s'),'entries'=>[],'site'=>site()];
     foreach($d['state']['items'] as $i=>$item){
         $id=$item['id'];
@@ -1364,9 +1370,11 @@ function apply_release($ticket,$reviewed=false) {
     health_pages($backup['entries']);
     pending_plan($d);
     check(inspect($pkg)===$d['state'],'Destination changed during health checks. Preview again.');
+    DeploymentRun::phase('Prepare media');
     $map=import_media($pkg);
     $touched=[];
     try {
+        DeploymentRun::phase('Apply content');
         foreach($pkg['rows'] as $i=>$row) {
             $r=adjusted($row,$pkg,$d['source'],$map);
             $id=$d['state']['items'][$i]['id'];
@@ -1388,6 +1396,7 @@ function apply_release($ticket,$reviewed=false) {
             save('recovery',['site'=>site(),'entries'=>$touched]);
         }
         purge();
+        DeploymentRun::phase('Verification');
         health_pages($touched);
         $history=opt('history');
         array_unshift($history,$backup);
@@ -1395,12 +1404,14 @@ function apply_release($ticket,$reviewed=false) {
     } catch(\Throwable $e) {
         problem($e);
         try {
+            DeploymentRun::phase('Recovery');
             safe_recovery(['entries'=>$touched]);
         }catch(\Throwable $recoveryError){
             problem($recoveryError);
             throw new Notice('Automatic recovery stopped. Check History and Diagnostics before retrying.');
         }
         forget('recovery');
+        DeploymentRun::phase('Recovered');
         throw new Notice('Deployment failed. Reverted touched content. See Diagnostics.');
     }
     $unapplied=opt('unapplied');
@@ -1490,6 +1501,7 @@ function operation($input) {
             check($size<=MAX_MEDIA,'Over 10 MB of new media. Pre-stage large files using the same upload paths first.');
             $pkg['media'][$i]['bytes']=base64_encode(file_get_contents(media_path($a)));
         }
+        DeploymentRun::phase('Send for approval',count($review['ids']));
         send('submit',['package'=>$pkg,'state'=>$review['state']]);
         $tracking=opt('tracking');
         foreach($review['ids'] as $i=>$id)$tracking[target()][$id]=digest($pkg['rows'][$i]);
@@ -1502,7 +1514,7 @@ function operation($input) {
         save('debug',opt('debug',0)>time()?0:time()+3600);
         return 'Diagnostic mode updated.';
     }
-    if ($action==='clear') {forget('log');return 'Log cleared.';}
+    if ($action==='clear') {forget('log');forget('timeline');return 'Log and timeline cleared.';}
     if ($action==='discard') {
         check((opt('pending')['ticket']??null)===$input['ticket'],'Refresh the inbox.');
         remember_unapplied(opt('pending'));forget('pending');event('Release discarded.');return 'Discarded.';
@@ -1569,7 +1581,7 @@ add_action('admin_post_sbd_manage',static function(){
     ob_start();
     try {
         require_once ABSPATH.'wp-admin/includes/post.php';
-        $msg=lock_call(static fn()=>operation($input));
+        $msg=lock_call(static fn()=>DeploymentRun::execute($input));
         $error=false;
     } catch(\Throwable $e){$msg=problem($e);$error=true;}
     while(ob_get_level()>$level)ob_end_clean();
@@ -1577,6 +1589,8 @@ add_action('admin_post_sbd_manage',static function(){
     set_transient('sbd_flash_'.get_current_user_id(),[$msg,$error],120);
     $redirect=admin_url_for($tab);
     if($tab==='copy' && ($input['method']??'')==='replace')$redirect=add_query_arg('restore','replace',$redirect);
+    if(!empty($input['sbd_progress']) && isset(DeploymentRun::ACTIONS[$input['do']??'']))
+        wp_send_json_success(['redirect'=>wp_validate_redirect($redirect,admin_url_for('overview'))]);
     wp_safe_redirect($redirect);exit;
 });
 add_filter('submenu_file',static function($selected){
@@ -1623,7 +1637,7 @@ function screen(){
         $scan=sb_scan();
         if($target && in_array($tab,['overview','content','changes','send','waiting'],true)){
             [$catalog,$counts,$warning]=change_list($target);
-            set_transient('sbd_counts_'.get_current_user_id(),[site(),$target,$counts],120);
+            set_transient('sbd_counts_'.get_current_user_id(),[site(),$target,$warning?[]:$counts],120);
         }else{
             $recent=get_transient('sbd_counts_'.get_current_user_id());
             if($recent && $recent[0]===site() && $recent[1]===$target)$counts=$recent[2];
@@ -1632,6 +1646,7 @@ function screen(){
     if(in_array($tab,['overview','changes','inbox'],true)){
         $scan['branch']=sb_branch_status();
     }
+    if($warning || !$scan['connected'])unset($counts['changes'],$counts['waiting']);
     $badges=sb_totals($scan)+['content'=>$counts['changes']??0,'waiting'=>$counts['waiting']??0,'send'=>$counts['send']??0];
     $badges['changes']=$badges['plugins']+$badges['database']+$badges['github']+$badges['content'];
     $badgeKey='sbd_badges_'.get_current_user_id();
@@ -1665,6 +1680,7 @@ function screen(){
 .sbd table{table-layout:fixed}.sbd .list table{table-layout:auto}
 @media(max-width:600px){.sbd section,.sbd header{padding:15px}.sbd nav a{padding:8px}.sbd section{overflow:auto}}</style>';
     workspace_nav($tab,$tabs,$badges);
+    if(in_array($tab,['overview','changes','github','plugins','inbox','history','content','send'],true))sb_progress_script();
     $flash='sbd_flash_'.get_current_user_id();
     if($f=get_transient($flash)){delete_transient($flash);echo '<div class="notice inline notice-'.($f[1]?'error':'success').'"><p>'.esc_html($f[0]).'</p></div>';}
     if($tab==='guide')guide_screen($scan);
@@ -1674,9 +1690,9 @@ function screen(){
     }
     elseif($tab==='copy')copy_page();
     elseif($tab==='export')sb_export_page();
-    elseif($tab==='overview')sb_home($scan,$counts,$pending,$warning);
+    elseif($tab==='overview')sb_home($scan,$counts,$pending,$warning,$catalog);
     elseif($tab==='changes'){
-        sb_changes($scan,$counts);
+        sb_changes($scan,$warning?[]:$counts);
         sb_branch_notice($scan);
         sb_software($scan);
         if($counts['changes']??0)sb_link('content','Review content',true);
@@ -1697,7 +1713,7 @@ function screen(){
         if($warning)echo '<div class="notice inline notice-warning"><p>'.esc_html($warning).'</p></div>';
         $review=opt('review_'.get_current_user_id());
         if ($tab!=='waiting' && $review && $review['expires']>=time() && $review['url']===$target) {
-            box('Review transfer','Existing items keep their publication status. New pages and posts arrive as drafts. Destination approval is required.');
+            box('Review transfer to '.$target,'Existing items keep their publication status. New pages and posts arrive as drafts. Destination approval is required.');
             foreach ($review['ids'] as $i=>$id) echo '<p>'.esc_html(get_the_title($id)).' · '.($review['state']['items'][$i]['id']?'Update':'Create draft').'</p>';
             echo '<p>'.count(array_filter($review['state']['files'])).' media files already present · '.count(array_filter($review['state']['files'],static fn($v)=>!$v)).' new files</p>';
             $bytes=$review['bytes']??0;
@@ -1715,7 +1731,7 @@ function screen(){
         $visible=array_filter($catalog,static fn($item)=>$tab==='send'||$item['group']===($tab==='content'?'changes':$tab));
         if (!$target) echo '<a href="'.esc_url(admin_url_for('connections')).'">Connect a destination first</a>';
         elseif (!$visible) {
-            echo '<p>'.($tab==='waiting'?($warning?'Approval status unavailable.':'No releases awaiting approval.'):($tab==='content'?'No changed pages or posts. Check Software for plugin updates.':'No eligible content found.')).'</p>';
+            echo '<p>'.($tab==='waiting'?($warning?'Approval status unavailable.':'No releases awaiting approval.'):($tab==='content'?($warning?'Destination status unknown. No local changes detected.':'No changed pages or posts. Check Software for plugin updates.'):'No eligible content found.')).'</p>';
             echo '<a class="button" href="'.esc_url(admin_url_for($tab)).'">Refresh</a>';
         } elseif ($tab==='waiting') {
             foreach($visible as $item)echo '<p><strong>'.esc_html($item['title']).'</strong> · '.esc_html($item['type']).'</p>';
@@ -1850,6 +1866,7 @@ HTML;
         }
         echo '</section>';
     } elseif ($tab==='log') {
+        sb_timeline(25);
         box('Runtime checks','The deployment log retains 100 events. Diagnostic mode records PHP warnings and deprecations during deployment requests for one hour. It excludes raw error messages, request bodies and credentials.');
         echo '<p>'.esc_html('SiteBridge '.VER.' · PHP '.PHP_VERSION.' · MySQL-compatible server '.$wpdb->db_version().' · WordPress '.get_bloginfo('version').' · Elementor '.(defined('ELEMENTOR_VERSION')?ELEMENTOR_VERSION:'inactive')).'</p>';
         echo '<p>Signing '.(function_exists('sodium_crypto_sign_detached')?'available':'unavailable').' · PHP memory '.esc_html(ini_get('memory_limit')).' · POST limit '.esc_html(ini_get('post_max_size')).'</p>';
@@ -1857,7 +1874,7 @@ HTML;
         echo '<div class="list"><table class="widefat striped"><thead><tr><th>UTC</th><th>Event</th><th>PHP / DB / WP</th></tr></thead><tbody>';
         foreach(opt('log') as [$when,,$msg,$bad,$php,$db,$wp])echo '<tr><td>'.esc_html($when).'</td><td>'.esc_html(($bad?'⚠ ':'').$msg).'</td><td>'.esc_html("$php / $db / $wp").'</td></tr>';
         echo '</tbody></table></div>';
-        form('clear',$tab);submit('Clear log',false,false);echo '</section>';
+        form('clear',$tab);submit('Clear log and timeline',false,false);echo '</section>';
     }
     echo '<p>SiteBridge '.esc_html(VER).' · Review software and database changes before sending content.</p></div>';
 }

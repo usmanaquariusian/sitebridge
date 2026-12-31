@@ -2,19 +2,27 @@
 
 Move a WordPress site to staging, review changes and approve selected releases. A trusted administrator can send a landing page without copying the store database. A developer can review theme changes through a private GitHub repository.
 
-**5.4.0** · Single-site WordPress · PHP 8.1+ · Use isolated sites with independent backups. [Test results and open directory findings](docs/testing-5.4.0.md) · [Detailed workflow and recovery](sitebridgeworkflow.md) · [Release history](sitebridge.md)
+**5.5.0 development build** · Single-site WordPress · PHP 8.1+ · Use isolated sites with independent backups. [Test results and open directory findings](docs/testing-5.5.0.md) · [Detailed workflow and recovery](sitebridgeworkflow.md) · [Release history](sitebridge.md)
 
-![SiteBridge Home with first-run setup and connection cards](docs/screenshots/overview.png)
+![SiteBridge Home with first-run setup and the deployment path](docs/screenshots/overview.png)
 
 ## Choose an edition
 
 | ZIP | Use |
 |---|---|
-| `sitebridge-deployment-manager-5.4.0.zip` | Full edition with manual GitHub code delivery. Update it from a trusted build. |
-| `sitebridge-deployment-manager-directory-5.4.0.zip` | WordPress.org review candidate. Includes Standard, backups and external Actions support. The manual GitHub file installer is omitted. This candidate has not been submitted. |
-| `sitebridge-recovery-kit-5.4.0.zip` | Separate server tools for an administrator. Keep outside WordPress. |
+| `sitebridge-deployment-manager-5.5.0.zip` | Full edition with manual GitHub code delivery. Update it from a trusted build. |
+| `sitebridge-deployment-manager-directory-5.5.0.zip` | WordPress.org review candidate. Includes Standard, backups and external Actions support. The manual GitHub file installer is omitted. This candidate has not been submitted. |
+| `sitebridge-recovery-kit-5.5.0.zip` | Separate server tools for an administrator. Keep outside WordPress. |
 
 Both plugin ZIPs use the same plugin folder. Install one edition. Before switching away from manual delivery, complete pending recoveries and review your restore point before disconnecting. Follow manual pull instructions below only with the full edition.
+
+## Preview your next deployment
+
+1. Open **SiteBridge → Home** and check the address and direction under **Deployment path**. Expand **Connections** to manage a connection. Only direct connections are visible.
+2. Read **Release preview**. If the destination is offline, refresh after reconnecting. Compare conflicting records in **All content** before proceeding.
+3. Review the files and confirm a staging push, or send one eligible plugin version for approval. Check the receiving site, finish any native upgrades and refresh Home. **Preview content batch** selects up to 20 eligible changes for review. You can choose individual records in **Changes → Content**.
+4. Open **Notifications** on the receiving site and inspect the changes before applying. Check **Deployment timeline** on that site. A commit confirms a branch update. A sent request still needs approval.
+5. If a response is lost, inspect both sites before retrying. Use **Review rollback** when a matching record remains. Keep a separate host backup.
 
 Home lists the deployment order. Check code first, then software and native database updates. Resolve blockers before previewing content. Select **Review rollback options** to see the scope of existing records on this site.
 
@@ -32,7 +40,7 @@ Home lists the deployment order. Check code first, then software and native data
 ## Install and start
 
 1. Use a single WordPress installation per environment with separate databases. The plugin declares WordPress 6.5 or later. See the test report for the versions actually exercised. Enable OpenSSL, Sodium, zlib and MySQLi. Plugin updates also require ZipArchive and direct file access. Use HTTPS outside localhost and stable WordPress salts.
-2. Obtain the built **sitebridge-deployment-manager-5.4.0.zip** from a trusted build or [build it](#build-and-test). In **Plugins → Add Plugin → Upload Plugin**, install the ZIP and activate. Keep the separate recovery kit off the web root. Remove any duplicate MU edition before activation.
+2. Obtain the built **sitebridge-deployment-manager-5.5.0.zip** from a trusted build or [build it](#build-and-test). In **Plugins → Add Plugin → Upload Plugin**, install the ZIP and activate. Keep the separate recovery kit off the web root. Remove any duplicate MU edition before activation.
 3. As a trusted administrator, select **Start SiteBridge setup** on Plugins or **SiteBridge → Setup guide**. Confirm the role of this installation. WordPress can report production on an unconfigured host. The guide never edits the host environment.
 4. Choose **Standard** for a first content transfer. Choose **GitHub** for manual code review or **Advanced CI/CD** on an outgoing site with an external server operator. Select **Show my checklist**. Return to the guide after each step and use **Refresh checks**.
 

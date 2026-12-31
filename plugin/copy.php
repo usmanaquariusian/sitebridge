@@ -235,7 +235,7 @@ function copy_import($file,$key,$replace=false){
     $writing=false;$snapshot=false;$transaction=false;
     $s=new CopyStream($file,$key,false);
     [$type,$h]=$s->next();
-    check($type==='H' && in_array($h['version']??'',[VER,'5.3.2','5.3.1','5.3.0','5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1, 5.3.0, 5.3.1, 5.3.2 or 5.4.0 backup from a different URL with matching WordPress version and table prefix.');
+    check($type==='H' && in_array($h['version']??'',[VER,'5.4.0','5.3.2','5.3.1','5.3.0','5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1, 5.3.0, 5.3.1, 5.3.2, 5.4.0 or 5.5.0 backup from a different URL with matching WordPress version and table prefix.');
     check(!array_diff($replace?$wpdb->tables('all'):$old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
     // Homepage requests can rebuild files. Warm up before recording any destination hashes.
     if($batch)copy_probe('Before restore. No site changes applied');
