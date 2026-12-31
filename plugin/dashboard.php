@@ -265,6 +265,7 @@ function sb_home($scan,$counts,$pending,$warning,$catalog=[]){
     sb_order($scan,$warning?[]:$counts);
     sb_release_preview($scan,$counts,$catalog,$warning);
     sb_timeline();
+    sb_link('backups','Manage backups');
     sb_recovery_guide();
 }
 function sb_changes($scan,$counts){

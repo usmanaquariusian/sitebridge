@@ -213,6 +213,8 @@ function sb_install_offer($offer){
     check(empty($update->requires_php) || version_compare(PHP_VERSION,$update->requires_php,'>='),'Update PHP first.');
     check(empty($update->requires) || version_compare(get_bloginfo('version'),$update->requires,'>='),'Update WordPress first.');
     probe(site().'/',true);
+    backup_before('software_receive');
+    check((inventory()['plugins'][$file]??'')===$v['old'].' · active','Plugin changed during backup.');
     DeploymentRun::phase('Backup',1);
     $job=sb_plugin_backup($file,$v);
     save('plugin_journal',$job);

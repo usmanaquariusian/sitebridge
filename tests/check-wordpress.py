@@ -68,6 +68,8 @@ def main(core):
             with ZipFile(ROOT / 'dist' / f'{SLUG}{suffix}-{version}.zip') as package:
                 package.extractall(work)
             (work / SLUG).rename(work / 'plugin')
+            with ZipFile(ROOT / 'dist' / f'sitebridge-recovery-kit-{version}.zip') as kit:
+                kit.extractall(work)
             for pair in [('restore', 'verify'), ('populated', 'undo')]:
                 print(suffix or 'full', *pair, flush=True)
                 exercise(work, ('source', 'target', *pair), bool(suffix))

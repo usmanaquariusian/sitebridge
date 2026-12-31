@@ -223,6 +223,7 @@ function sb_release_preview($scan,$counts,$catalog,$warning){
         foreach($scan['review']??[] as $note)echo '<p>'.esc_html($note).'</p>';
         echo '<p>Only selected posts, supported fields and linked media travel with content. Orders, customer accounts, stock, arbitrary tables and untracked code stay outside this transfer.</p></details>';
     }
+    if(backup_policy()['required'])echo '<p>Local restore point required before this site applies content, pulls files or installs an approved plugin.</p>';
     echo '<p><b>Independent backup · Unverified.</b> Take a host backup before deployment. Content rollback retains uploads. File recovery cannot reverse database upgrades.</p>';
     if(!empty($branch['push']['unknown']))echo '<p>'.count($branch['push']['unknown']).' untracked files excluded. Review them separately in GitHub.</p>';
     $clear=$online && $target && !$busy && !$warning && !$codeIssues && empty($branch['error']) && !sb_offers();

@@ -55,6 +55,13 @@ jobs:
           python3 tests/check-package.py
           php tests/multisite.php
           python3 tests/check-receiver.py
+      - name: Check offsite copies against an isolated local rclone remote
+        run: |
+          if ! command -v rclone >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq rclone
+          fi
+          python3 tests/check-offsite.py
       - name: Keep packages for review
         uses: actions/upload-artifact@v4
         with:

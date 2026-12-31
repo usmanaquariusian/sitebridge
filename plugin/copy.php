@@ -2,48 +2,7 @@
 namespace SiteBridge\Deploy;
 defined('ABSPATH') || exit;
 
-// A single authenticated stream. No password, SQL dump or plaintext archive on disk.
-final class CopyStream {
-    private $state;
-    function __construct(private $file,string $key,bool $writing) {
-        check($file instanceof \SplFileObject && preg_match('/^[a-f0-9]{64}$/D',$key),'Enter the 64-character backup key.');
-        if($writing){
-            [$this->state,$header]=sodium_crypto_secretstream_xchacha20poly1305_init_push(hex2bin($key));
-            $this->write("SBC1".$header);
-        }else{
-            check($this->read(4)==="SBC1",'Choose a SiteBridge site backup.');
-            $this->state=sodium_crypto_secretstream_xchacha20poly1305_init_pull($this->read(24),hex2bin($key));
-        }
-    }
-    private function write($s){
-        check($this->file->fwrite($s)===strlen($s),'Backup storage is full.');
-    }
-    private function read($n){
-        $s='';
-        while(strlen($s)<$n){
-            $part=$this->file->fread($n-strlen($s));
-            check($part!==false && $part!=='','Incomplete backup.');
-            $s.=$part;
-        }
-        return $s;
-    }
-    function put($type,$data){
-        $raw=$type.($type==='B'?$data:json($data));
-        check(strlen($raw)<=16777216,'One record exceeds 16 MiB encoded.');
-        $cipher=sodium_crypto_secretstream_xchacha20poly1305_push($this->state,gzdeflate($raw,2),'',$type==='Z'?3:0);
-        $this->write(pack('N',strlen($cipher)).$cipher);
-    }
-    function next(){
-        $size=unpack('N',$this->read(4))[1];
-        check($size>17 && $size<=17000000,'Invalid backup block.');
-        $block=sodium_crypto_secretstream_xchacha20poly1305_pull($this->state,$this->read($size));
-        check(is_array($block),'Wrong backup key or damaged file.');
-        $raw=gzinflate($block[0],16777216);
-        check(is_string($raw) && $raw!=='' && $block[1]===($raw[0]==='Z'?3:0),'Invalid backup record.');
-        if($raw[0]==='Z')check($this->file->fread(1)==='','Unexpected trailing data.');
-        return [$raw[0],$raw[0]==='B'?substr($raw,1):json_decode(substr($raw,1),true,512,JSON_THROW_ON_ERROR)];
-    }
-}
+require_once __DIR__.'/backup-format.php';
 function copy_access(){
     gh_ready();
     check(function_exists('sodium_crypto_secretstream_xchacha20poly1305_init_push') && function_exists('gzdeflate') && wp_is_file_mod_allowed('sitebridge') && current_user_can('export') && current_user_can('import'),'Enable Sodium, zlib and site administrator file changes.');
@@ -84,9 +43,10 @@ function copy_schema($name,$sql){
         !preg_match('~;|/\*|--|#|\b(?:SELECT|UNION|OUTFILE|INFILE|TRIGGER|FOREIGN\s+KEY|REFERENCES|TABLESPACE|DIRECTORY|PARTITION|GENERATED|AS\s*\(|CONNECTION\s*=)\b~i',$definition),'Unsupported table definition for '.$name.'. Check custom constraints or storage options.');
     return $body;
 }
-function copy_export($file,$key){
+function copy_export($file,$key,$blocks=null,$info=[]){
     global $wpdb;
     $stream=new CopyStream($file,$key,true);
+    if($blocks)$stream->put('V',$info);
     $tables=copy_tables();
     check($wpdb->get_var("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND LEFT(event_object_table,LENGTH('{$wpdb->prefix}'))='{$wpdb->prefix}'")==='0','Database triggers require a separate migration.');
     $stream->put('H',['version'=>VER,'wp'=>get_bloginfo('version'),'prefix'=>$wpdb->prefix,'home'=>site(),'url'=>site_url(),'uploads'=>wp_get_upload_dir()['baseurl'],'path'=>wp_normalize_path(ABSPATH),'tables'=>$tables]);
@@ -130,7 +90,8 @@ function copy_export($file,$key){
                 while($left>0){
                     $bytes=$f->fread(min(1048576,$left));
                     check($bytes!==false && $bytes!=='','A source file changed. Export again.');
-                    $stream->put('B',$bytes);
+                    if($blocks)$stream->put('I',$blocks->store($bytes));
+                    else $stream->put('B',$bytes);
                     $left-=strlen($bytes);
                 }
                 check($f->fread(1)==='','A source file grew. Export again.');
@@ -235,7 +196,7 @@ function copy_import($file,$key,$replace=false){
     $writing=false;$snapshot=false;$transaction=false;
     $s=new CopyStream($file,$key,false);
     [$type,$h]=$s->next();
-    check($type==='H' && in_array($h['version']??'',[VER,'5.4.0','5.3.2','5.3.1','5.3.0','5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1, 5.3.0, 5.3.1, 5.3.2, 5.4.0 or 5.5.0 backup from a different URL with matching WordPress version and table prefix.');
+    check($type==='H' && in_array($h['version']??'',[VER,'5.5.0','5.4.0','5.3.2','5.3.1','5.3.0','5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1, 5.3.0, 5.3.1, 5.3.2, 5.4.0, 5.5.0 or 5.6.0 backup from a different URL with matching WordPress version and table prefix.');
     check(!array_diff($replace?$wpdb->tables('all'):$old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
     // Homepage requests can rebuild files. Warm up before recording any destination hashes.
     if($batch)copy_probe('Before restore. No site changes applied');

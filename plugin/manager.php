@@ -10,9 +10,10 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.5.0';
+const VER = '5.6.0';
 const MANUAL_DELIVERY = true;
 require_once __DIR__.'/copy.php';
+require_once __DIR__.'/backups.php';
 require_once __DIR__.'/replace.php';
 if(MANUAL_DELIVERY)require_once __DIR__.'/pull.php';
 require_once __DIR__.'/workspace.php';
@@ -1367,6 +1368,7 @@ function apply_release($ticket,$reviewed=false) {
             $backup['entries'][$id]=['before'=>record($id)];
         } else check(current_user_can(get_post_type_object($r['type'])->cap->create_posts),'Cannot create drafts.');
     }
+    backup_before('apply');
     health_pages($backup['entries']);
     pending_plan($d);
     check(inspect($pkg)===$d['state'],'Destination changed during health checks. Preview again.');
@@ -1424,6 +1426,7 @@ function apply_release($ticket,$reviewed=false) {
 function operation($input) {
     $action=$input['do']??'';
     $slot='review_'.get_current_user_id();
+    if(str_starts_with($action,'backup_'))return backup_action($input);
     if($action==='guide_save')return guide_save($input);
     if(in_array($action,['pair_request','pair_decide'],true))return sb_pair_action($input);
     if(in_array($action,['software_send','software_receive','software_undo'],true))return sb_software_action($input);
@@ -1555,6 +1558,9 @@ add_action('admin_post_sbd_manage',static function(){
     diagnostics();
     $input=wp_unslash($_POST);
     $tab=sanitize_key($input['tab']??'send');
+    if(($input['do']??'')==='backup_download'){
+        try{backup_download($input);}catch(\Throwable $e){wp_die(esc_html(problem($e)));}
+    }
     if(($input['do']??'')==='copy_download'){
         try{copy_download($input);}catch(\Throwable $e){wp_die(esc_html(problem($e)));}
     }
@@ -1625,7 +1631,7 @@ function screen(){
     if(!admin_ok())wp_die('Access denied.',403);
     diagnostics();
     global $wpdb;
-    $tabs=['guide'=>'Setup guide','copy'=>'Import site','export'=>'Export site','checks'=>'Environment','overview'=>'Home','setup'=>'CI/CD','github'=>'GitHub','changes'=>'Summary','content'=>'Content','plugins'=>'Software','database'=>'Database','send'=>'All content','waiting'=>'Sent','inbox'=>'Notifications','history'=>'Rollback','connections'=>'Standard','gitsettings'=>'GitHub','log'=>'Diagnostics'];
+    $tabs=['backups'=>'Backups','guide'=>'Setup guide','copy'=>'Import site','export'=>'Export site','checks'=>'Environment','overview'=>'Home','setup'=>'CI/CD','github'=>'GitHub','changes'=>'Summary','content'=>'Content','plugins'=>'Software','database'=>'Database','send'=>'All content','waiting'=>'Sent','inbox'=>'Notifications','history'=>'Rollback','connections'=>'Standard','gitsettings'=>'GitHub','log'=>'Diagnostics'];
     $tab=sanitize_key(wp_unslash($_GET['tab']??'overview'));
     if(!isset($tabs[$tab]))$tab='overview';
     $pending=opt('pending');
@@ -1690,6 +1696,7 @@ function screen(){
     }
     elseif($tab==='copy')copy_page();
     elseif($tab==='export')sb_export_page();
+    elseif($tab==='backups')backup_panel();
     elseif($tab==='overview')sb_home($scan,$counts,$pending,$warning,$catalog);
     elseif($tab==='changes'){
         sb_changes($scan,$warning?[]:$counts);
