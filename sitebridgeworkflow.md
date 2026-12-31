@@ -1,6 +1,10 @@
 # SiteBridge workflow and recovery guide
 
-**5.2.0 test build**. The stable tag remains v4.1.0. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.2.1 test build**. The stable tag remains v4.1.0. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## Retrying a 5.2.0 software push
+
+Upgrade the sender to 5.2.1 if a plugin push reported an invalid or reserved source URL. Review the same version under Changes → Software and push again. An identical branch record is reused. Confirm the request in Notifications before updating. Match SiteBridge versions on both sites before transferring content.
 
 ## Start here
 

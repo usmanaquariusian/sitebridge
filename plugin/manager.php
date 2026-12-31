@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.2.0';
+const VER = '5.2.1';
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/replace.php';
 require_once __DIR__.'/pull.php';
@@ -848,7 +848,7 @@ function envelope($action,$data) {
             $item['meta']=array_intersect_key($item['meta'],['_elementor_template_type'=>1]);
         }
         unset($item,$data['package']['uploads']);
-    } elseif (!in_array($action,['scan','status'],true)) {
+    } elseif (in_array($action,['submit','file'],true)) {
         // Keep internal development addresses out of portable content.
         $origin=site();
         $uploads=$data['package']['uploads'];

@@ -3,7 +3,7 @@ Tags: deployment, staging, github, backups
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 5.2.0
+Stable tag: 5.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -22,7 +22,7 @@ Both sites need SiteBridge 5.2 or later and a Standard connection. Choose Change
 == Installation ==
 
 1. Install the standalone ZIP on each single site with PHP 8.1+, OpenSSL, Sodium, zlib and a MySQL-compatible database with named locks. Keep HTTPS, stable salts and independent backups. Never load two editions simultaneously.
-2. Isolate staging with a matching WordPress version and database prefix. Version 5.2.0 accepts SiteBridge 5.0.2, 5.1.0 through 5.1.5 and 5.2.0 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
+2. Isolate staging with a matching WordPress version and database prefix. Version 5.2.1 accepts SiteBridge 5.0.2, 5.1.0 through 5.1.5, 5.2.0 and 5.2.1 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
 3. Open Export site and save the private key separately from your encrypted backup. Restore only trusted archives on a disposable destination. Sign in with the source administrator afterwards. Check vendor secrets and integrations. Never restore onto a working store.
 4. Use Settings > Standard to request a connection. In Notifications on the HTTPS receiver, verify the sender code and approve. Open Changes > Software for exact WordPress.org plugin releases. See Rollback for recent recovery points.
 5. Optionally authorize a separate GitHub App per site. Pick one private website repository. Connect receivers to matching tracked files on staging and production before editing. Choose read-only registration on live. Push from local, pull on staging, test, promote from staging and pull on live.
@@ -57,6 +57,9 @@ Your chosen WordPress destination receives signed comparison requests containing
 For Advanced automation, open Settings > CI/CD to generate a workflow using the existing release branch. The optional review branch requires temporary Workflows write access. Grant it only during setup, approve the installation change and revoke it afterwards. Copying the preview into GitHub avoids granting this permission. Review existing CI triggers before creating any branch. Merging can deploy immediately. Use the separate SiteBridge recovery kit for this SSH workflow or configure your own pipeline. The Download ZIP button downloads a snapshot from GitHub to your browser. It does not update your checkout.
 
 == Changelog ==
+
+= 5.2.1 =
+* Fixed plugin notifications after a successful Git push and when using Standard alone.
 
 = 5.2.0 =
 * Dedicated SiteBridge menu, connection requests, separate export and import, software notifications and plugin file rollback.

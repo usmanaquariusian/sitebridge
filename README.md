@@ -1,6 +1,6 @@
 # SiteBridge Deployment Manager
 
-Private development repository for the reusable WordPress plugin. This branch contains the **5.2.0 test build**. Version 4.1.0 remains stable. Read the [site copy and pull guide](sitebridgeworkflow.md) before trying the new features. Use disposable sites only. The site running integration tests is managed in a separate repository.
+Private development repository for the reusable WordPress plugin. This branch contains the **5.2.1 test build**. Version 4.1.0 remains stable. Read the [site copy and pull guide](sitebridgeworkflow.md) before trying the new features. Use disposable sites only. The site running integration tests is managed in a separate repository.
 
 - [Project status and release history](sitebridge.md)
 - [Setup, deployment and recovery guide](sitebridgeworkflow.md)

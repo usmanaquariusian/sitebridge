@@ -31,6 +31,15 @@ file_put_contents($dir.'/old.txt','old');
 wp_clean_plugins_cache(false);
 update_option('active_plugins',array_merge(get_option('active_plugins'),[$file]));
 $offer=['file'=>$file,'versions'=>['old'=>'1.0','new'=>'2.0'],'sourceScan'=>['plugins'=>[$file=>'2.0 · active']]];
+// Build the real sender envelope locally. No network request goes to this fixture subdirectory.
+D\save('target','https://staging.test/receiver');
+foreach([[],['repo'=>'example/demo','branch'=>'staging','commit'=>str_repeat('a',40)]] as $pin){
+    $payload=['file'=>$file,'versions'=>$offer['versions'],'pin'=>$pin];
+    [$wire,$sig]=D\envelope('software',$payload);
+    $sent=json_decode($wire,true,512,JSON_THROW_ON_ERROR);
+    expect5($sent['action']==='software' && isset($sent['data']['sourceScan']['plugins']) && !isset($sent['data']['package']) && $sent['data']['pin']===$pin && $sent['data']['versions']===$offer['versions'] && sodium_crypto_sign_verify_detached(hex2bin($sig),$wire,hex2bin(D\identity())),'signed software envelope');
+}
+delete_option('sbd_target');
 $msg=['version'=>1,'from'=>hash('sha256',$from),'to'=>D\site(),'time'=>time(),'nonce'=>bin2hex(random_bytes(16)),'action'=>'software','data'=>$offer];
 $request->set_body(D\json($msg));
 $request->set_header('x-sitebridge',bin2hex(sodium_crypto_sign_detached($request->get_body(),sodium_crypto_sign_secretkey($pair))));
