@@ -1,14 +1,34 @@
 # SiteBridge workflow and recovery guide
 
-**5.6.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.7.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
 
 ## 5.7.0 content conflicts
 
 Upgrade both endpoints and discard old previews before starting. Under Changes, select a record and preview its differing fields. The first transfer has no shared reference point. Compare incoming and current values in the destination Inbox. Only a successful apply establishes the comparison point. Submitting or discarding a transfer leaves it unchanged.
 
-After that, SiteBridge compares seven groups on each side against their last applied versions. Fingerprints are scoped to the source pairing, destination, content type and slug. The receiver stores these hashes and its local record ID in a non-autoloaded option per applied record. Changed destination fields that differ from incoming values require a separate confirmation for each affected record, including a deleted or replaced destination page. Expand the record to review. To keep destination edits, discard the batch, reconcile the source manually and preview again. Choosing incoming applies the supported record as a whole, even if different fields were edited on each site. Rollback restores the prior comparison point.
+After that, SiteBridge compares seven standard groups and an optional ACF group on each side against their last applied versions. Fingerprints are scoped to the source pairing, destination, content type and slug. The receiver stores these hashes and its local record ID in a non-autoloaded option per applied record. Changed destination fields that differ from incoming values require a separate confirmation for each affected record, including a deleted or replaced destination page. Expand the record to review. To keep destination edits, discard the batch, reconcile the source manually and preview again. Choosing incoming applies the supported record as a whole, even if different fields were edited on each site. Rollback restores the prior comparison point.
 
 This is a source-driven comparison. It cannot discover destination-only records or propagate source deletions. Changing a slug starts a separate comparison. Full site Import replaces the database, including users and store transactions. Keep it separate from routine content transfers.
+
+### Linked records and media
+
+Use **Changes → Content** for existing block navigation menus and synced patterns. Match by type and unique slug. First create matching records on the receiver. Publish linked pages first. WordPress navigation links to posts and pages use destination permalinks. Core block and navigation references use destination IDs. Image, video, audio, file, cover and media-text blocks use the media map. Elementor Template widgets map their static template ID. Check dynamic tags, galleries, custom links, taxonomies, third-party blocks and shortcodes manually. Classic menus and placement in theme locations remain local.
+
+ACF is off by default. A developer can explicitly select public field keys using the same trusted code on each site. For example, replace the example key with your actual ACF key in a site plugin.
+
+```php
+add_filter('sitebridge_acf_fields', static function ($keys, $id) {
+    return get_post_type($id) === 'page' ? ['field_example'] : [];
+}, 10, 2);
+```
+
+Save the fields on both existing records. Both sides must have matching field keys, names and types. Text, textarea, URL, image and file values are supported on pages and posts. File references must satisfy the existing media restrictions. Exclude personal data, secrets and internal fields. Approved values appear in signed transfers, snapshots and the local Inbox. Nested arrays and ordinary PHP serialized string values can carry portable URLs. Verify embedded scripts, opaque encodings and custom serialization separately.
+
+### Display changes
+
+1. Open **Changes → Database** with Standard connected. Expand one value and review the destination. Send the posts-per-page count, date or time format, or the title and supported HTML of one existing Text widget.
+2. Review **Notifications** on the receiving site. Compare current and incoming values before approval. Text widgets match by instance number. Placement, formatting flags and other widgets stay local. Discard if the slots serve different purposes.
+3. Applying checks the environment, optional backup policy and homepage. A failed health check attempts to restore the previous value. **Rollback → Latest display change** keeps one previous value independently of content history. Newer edits stop restoration. An interrupted write can be reviewed in Rollback.
 
 ## 5.6.0 backups
 
@@ -253,7 +273,7 @@ Open **Home → Refresh status**. The signed scan compares core, SiteBridge, the
 | Identity | Post type plus slug, independent of numeric ID. Ambiguous slugs block transfer. Renaming a slug may create a new draft instead of updating an existing item. |
 | Fields | Title, body, excerpt, featured image, page template and the Elementor fields in the PHP META constant. Existing publication status stays in place. |
 | Creation | Missing posts and pages become drafts. Create matching products and Elementor templates first. Template types must match. |
-| Exclusions | No whole-table copy, users, orders, stock, prices, coupons, form submissions, menus, arbitrary ACF fields, plugin settings, taxonomy synchronization or automatic deletion. Check template conditions, linked IDs and dynamic fields manually. |
+| Exclusions | No whole-table copy, users, orders, stock, prices, coupons, form submissions, classic menus, arbitrary ACF fields, plugin settings, taxonomy synchronization or automatic deletion. Check template conditions, linked IDs and dynamic fields manually. |
 | Batch | 1–20 items, at most 250 media entries, 10 MiB combined new media and 20 MiB signed message body including encoding overhead. PHP, proxy and hosting limits can be lower. |
 | Media | JPEG, PNG, WebP, GIF and AVIF with matching MIME and up to 40 million pixels, plus MP4 with the expected header. New SVGs require separate review and upload. Existing relative paths must contain matching bytes. |
 

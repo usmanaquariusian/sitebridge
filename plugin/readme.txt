@@ -45,7 +45,7 @@ Site copy includes prefixed database tables, users, orders, settings, plugins, M
 
 Git compares supported UTF-8 files in the active theme and top-level must-use PHP files already tracked under wp-content. Supported extensions include PHP, CSS, JavaScript, HTML, Twig, JSON, SCSS and text. Custom paths can be added using the sitebridge_code_files filter for trusted managed files. Review binary assets, new files, deletions, symlinks, executable files, unrelated repository files and custom build systems separately. Limits include 4 MiB per file and 6 MiB per staging commit. A deployment branch containing unsupported tracked WordPress files can require separate review. Inspect all changes for confidential data before approving, especially in public repositories.
 
-Changes filters supported post fields. Preview up to 20 items with up to 10 MiB of new media per release. Confirm the destination Inbox and compare all content, embeds, scripts, identifiers and links before approval. New pages and posts are drafts. Match existing items by type and slug. Transfers include title, body, excerpt, featured image and supported Elementor fields. Products and templates must exist on the receiver. Standard content transfer does not copy orders, customers, payments, stock, arbitrary settings, custom tables, every builder field or complete databases. Menus, shortcodes, template references and other IDs may need manual reconciliation. Settings and schema checks are advisory. Complete native database migrations and plugin updates separately. Signed offline files are not encrypted. Protect and delete them after use.
+Changes filters supported post fields. Preview up to 20 items with up to 10 MiB of new media per release. Confirm the destination Inbox and compare all content, embeds, scripts, identifiers and links before approval. New pages and posts are drafts. Match existing items by type and slug. Transfers include title, body, excerpt, featured image and supported Elementor fields. Products and templates must exist on the receiver. Standard content transfer does not copy orders, customers, payments, stock, arbitrary settings, custom tables, every builder field or complete databases. Existing block menus, synced patterns, static Elementor template references and selected block media can be mapped. Check classic menus and shortcodes manually. Approved ACF fields on pages and posts require a developer allowlist. Changes > Database can send one display format, posts-per-page count or existing Text widget for review. Rollback retains the previous display value. Complete native database migrations and plugin updates separately. Signed offline files are not encrypted. Protect and delete them after use.
 
 == Recovery ==
 
@@ -72,6 +72,7 @@ For Advanced automation, open Settings > CI/CD to generate a workflow using the 
 == Changelog ==
 
 = 5.7.0 =
+* Map selected block and Elementor references and opt-in ACF values. Send display settings and Text widgets for approval and rollback.
 * Review field differences since the last successful content apply. Confirm destination edits individually before replacement.
 
 = 5.6.0 =

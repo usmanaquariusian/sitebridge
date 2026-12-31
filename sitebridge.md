@@ -14,7 +14,7 @@ Open work includes migration rehearsal on large sites, simpler hosting setup, me
 
 ### 5.7.0 development build
 
-Standard content comparison now keeps paired field fingerprints after verified application. Review destination changes in the Inbox before approving replacement. Rolling back content also restores its previous comparison point. See [test scope](docs/testing-5.7.0.md). This is the first database synchronization increment.
+Standard content comparison now keeps paired field fingerprints after verified application. Review destination changes in the Inbox before approving replacement. Rolling back content also restores its previous comparison point. See [test scope](docs/testing-5.7.0.md). Standard also supports existing block menus and synced patterns, mapped block media and Elementor template references, and opt-in ACF fields. The Database screen sends one selected display value for signed review with a separate restore point. URL translation recalculates nested serialized string lengths.
 
 ### 5.6.0 development build
 

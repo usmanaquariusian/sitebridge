@@ -10,6 +10,12 @@ Move a WordPress site to staging, review changes and approve selected releases. 
 
 After the first approved transfer, open **Changes → Content** to see which fields changed on each site. Select the record and choose **Preview changes**. In the receiving **Inbox**, inspect the current and incoming values. A destination edit needs an explicit choice before SiteBridge can replace the record. To keep both edits, discard the batch, reconcile the page and preview again. [Read the conflict and rollback guide](sitebridgeworkflow.md#570-content-conflicts).
 
+### What can I send?
+
+- **Changes → Content** supports existing block navigation menus, synced patterns, linked media, Elementor Template widgets and [opt-in ACF fields](sitebridgeworkflow.md#linked-records-and-media). Create matching linked records on the destination first.
+- **Changes → Database** sends one selected [display setting or Text widget](sitebridgeworkflow.md#display-changes) for approval. The receiver can undo its latest display change independently of content rollback.
+- Use **Import site** only for deliberate whole-site replacement on isolated sites. It can replace orders, users and payment records.
+
 ## Choose an edition
 
 | ZIP | Use |

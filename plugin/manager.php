@@ -3,7 +3,7 @@ namespace SiteBridge\Deploy;
 defined('ABSPATH') || exit;
 
 const PAGE = 'sitebridge-deploy';
-const TYPES = ['page','post','elementor_library','product'];
+const TYPES = ['page','post','elementor_library','product','wp_navigation','wp_block'];
 const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode','_elementor_version',
     '_elementor_pro_version','_elementor_template_type','_elementor_template_sub_type',
     '_elementor_popup_display_settings','_wp_page_template','_thumbnail_id'];
@@ -13,6 +13,7 @@ const MAX_MEDIA = 10 * 1024 * 1024;
 const VER = '5.7.0';
 const MANUAL_DELIVERY = true;
 require_once __DIR__.'/copy.php';
+require_once __DIR__.'/sync.php';
 require_once __DIR__.'/backups.php';
 require_once __DIR__.'/replace.php';
 if(MANUAL_DELIVERY)require_once __DIR__.'/pull.php';
@@ -189,7 +190,7 @@ function inventory(){
         'woocommerce_currency','woocommerce_price_num_decimals','woocommerce_calc_taxes','woocommerce_prices_include_tax',
         'woocommerce_weight_unit','woocommerce_dimension_unit','elementor_css_print_method','elementor_disable_color_schemes',
         'elementor_disable_typography_schemes','elementor_experiment-container','elementor_experiment-e_nested_elements'] as $name)
-        $settings[$name]=digest(get_option($name,null));
+        $settings[$name]=digest($name==='posts_per_page'?(string)get_option($name):get_option($name,null));
     $theme=wp_get_theme();
     $core=['SiteBridge'=>VER,'WordPress'=>get_bloginfo('version'),'Theme'=>get_stylesheet().' '.$theme->get('Version'),
         'Parent theme'=>get_template().' '.wp_get_theme(get_template())->get('Version')];
@@ -895,6 +896,8 @@ function safe_recovery($backup){
             check($start && $wanted,'Incomplete snapshot. Restore from your external backup.');
             foreach(['type','slug','title','content','excerpt'] as $key)
                 check(in_array($current[$key],[$start[$key],$wanted[$key]],true),'New text detected. Manual recovery required.');
+            foreach($current['acf']??[] as $key=>$field)
+                check(in_array($field,[$start['acf'][$key]??null,$wanted['acf'][$key]??null],true),'New ACF edit detected.');
             foreach(META as $key)
                 check(in_array($current['meta'][$key]??null,[$start['meta'][$key]??null,$wanted['meta'][$key]??null],true),'New metadata detected. Manual recovery required.');
         }
@@ -908,6 +911,7 @@ function envelope($action,$data) {
     if ($action==='preview') {
         foreach($data['package']['rows'] as &$item) {
             $data['comparisons'][]=['type'=>$item['type'],'slug'=>$item['slug'],'fields'=>comparison_fields($item)];
+            unset($item['acf']);
             $item['content']=$item['excerpt']=$item['title']='';
             $item['meta']=array_intersect_key($item['meta'],['_elementor_template_type'=>1]);
         }
@@ -919,9 +923,10 @@ function envelope($action,$data) {
         $rows=json($data['package']['rows']);
         foreach([$uploads=>'{{sitebridge_uploads}}',$origin=>'{{sitebridge_home}}'] as $src=>$token) {
             check($src!=='' && !str_contains($rows,$token),'Invalid or reserved source URL.');
-            $rows=str_replace([$src,str_replace('/','\\\\/',$src)],$token,$rows);
+            $data['package']['rows']=sync_urls($data['package']['rows'],[$src=>$token,str_replace('/','\/',$src)=>$token]);
         }
-        $data['package']['rows']=json_decode($rows,true,512,JSON_THROW_ON_ERROR);
+        $encoded=json($data['package']['rows']);
+        check(!str_contains($encoded,$origin) && !str_contains($encoded,str_replace('/','\\/',$origin)),'An unsupported field contains the source URL. Review before sending.');
         $data['package']['uploads']='{{sitebridge_uploads}}';
     }
     $body=json(['version'=>1,'from'=>hash('sha256',site()),'to'=>$url,'time'=>time(),'nonce'=>bin2hex(random_bytes(16)),'action'=>$action,'data'=>$data]);
@@ -968,6 +973,7 @@ function comparison_fields($row,$portable=false) {
         'Featured image'=>$row['meta']['_thumbnail_id']??'',
         'Template'=>array_diff_key($row['meta'],array_flip(['_elementor_data','_elementor_page_settings','_thumbnail_id']))
     ];
+    if(!empty($row['acf']))$parts['ACF']=$row['acf'];
     if ($parts['Elementor layout']!=='') {
         $decoded=json_decode($parts['Elementor layout']);
         if (json_last_error()===JSON_ERROR_NONE) $parts['Elementor layout']=$decoded;
@@ -975,7 +981,15 @@ function comparison_fields($row,$portable=false) {
     $out=[];
     foreach($parts as $name=>$value){
         $raw=json($value);
-        if (!$portable) $raw=str_replace([wp_get_upload_dir()['baseurl'],site()],['{{sitebridge_uploads}}','{{sitebridge_home}}'],$raw);
+        if(!$portable){
+            $urls=[];
+            foreach([wp_get_upload_dir()['baseurl']=>'{{sitebridge_uploads}}',site()=>'{{sitebridge_home}}'] as $url=>$token){
+                $urls[$url]=$token;
+                $urls[str_replace('/','\/',$url)]=$token;
+            }
+            if($name!=='Elementor layout' && (is_array($value) || is_string($value)))$raw=json(sync_urls($value,$urls));
+            else $raw=strtr($raw,$urls);
+        }
         $out[$name]=hash('sha256',$raw);
     }
     return $out;
@@ -1050,7 +1064,7 @@ function comparison_status($queries) {
     }
     $out=[];
     foreach($queries as $q){
-        check(is_array($q['fields']??null) && count($q['fields'])===7,'Invalid comparison fields.');
+        check(is_array($q['fields']??null) && in_array(count($q['fields']),[7,8],true),'Invalid comparison fields.');
         try {
             $id=locate($q);
             $key=ref($q);
@@ -1121,7 +1135,8 @@ function record($id) {
         && !$p->post_password,'Unsupported, deleted or password-protected content.');
     $meta=[];
     foreach (META as $key) if (metadata_exists('post',$id,$key)) $meta[$key]=get_post_meta($id,$key,true);
-    return ['type'=>$p->post_type,'slug'=>$p->post_name,'title'=>$p->post_title,'content'=>$p->post_content,
+    $acf=sync_acf($id);
+    return ($acf?['acf'=>$acf]:[])+['type'=>$p->post_type,'slug'=>$p->post_name,'title'=>$p->post_title,'content'=>$p->post_content,
         'excerpt'=>$p->post_excerpt,'meta'=>$meta];
 }
 function ref($row) { return $row['type'].'/'.$row['slug']; }
@@ -1132,7 +1147,7 @@ function locate($row) {
     $ids=$wpdb->get_col($wpdb->prepare("SELECT ID FROM $wpdb->posts WHERE post_type=%s AND post_name=%s AND post_status NOT IN ('trash','auto-draft') LIMIT 2",$row['type'],$row['slug']));
     check(count($ids)<2,'Ambiguous slug. Give the item a unique permalink before deployment.');
     $id=(int)($ids[0]??0);
-    if (!$id) check(in_array($row['type'],['post','page'],true),'Create the matching product or Elementor template on the destination first.');
+    if (!$id) check(in_array($row['type'],['post','page'],true),'Create the matching product, block menu, pattern or Elementor template on the destination first.');
     return $id;
 }
 function shape($row) {
@@ -1176,6 +1191,14 @@ function build($ids) {
         $r=record($id);
         shape($r);
         check(locate($r)===$id,'Source permalink mismatch.');
+        $refs=[];
+        if(has_blocks($r['content'])){
+            $blocks=parse_blocks($r['content']);
+            sync_blocks($blocks,$media,$refs);
+        }
+        sync_templates(json_decode($r['meta']['_elementor_data']??''),$refs);
+        if($refs)$r['refs']=$refs;
+        foreach($r['acf']??[] as $field)if(in_array($field['type'],['image','file'],true))sync_attachment($field['value'],$media);
         $rows[]=$r;
         $scan=$r;
         $scan['meta']['_elementor_data']=static_settings(json_decode($r['meta']['_elementor_data']??'',true));
@@ -1204,15 +1227,21 @@ function media_path($a) {
 function inspect($pkg) {
     check(is_array($pkg['rows']??null) && count($pkg['rows'])>0 && count($pkg['rows'])<=MAX_ITEMS && is_array($pkg['media']) && count($pkg['media'])<=250,'Invalid selection size.');
     $result=['files'=>[],'items'=>[]];
+    $seen=[];
     foreach($pkg['rows'] as $r) {
         shape($r);
+        check(!isset($seen[ref($r)]),'Duplicate record in transfer.');
+        $seen[ref($r)]=true;
         $id=locate($r);
         $current=$id?record($id):null;
         if ($id && $r['type']==='elementor_library') {
             check(($r['meta']['_elementor_template_type']??'')===($current['meta']['_elementor_template_type']??''),'Template types do not match.');
             check(($r['meta']['_elementor_template_type']??'')!=='kit','Global kits require separate review.');
         }
-        $result['items'][]=['id'=>$id,'hash'=>digest($current)];
+        if(isset($pkg['uploads']))sync_acf_check($id,$r);
+        $item=['id'=>$id,'hash'=>digest($current)];
+        if(isset($r['refs']))$item['refs']=sync_resolve($r['refs']);
+        $result['items'][]=$item;
     }
     foreach($pkg['media'] as $a) {
         $path=media_path($a);
@@ -1238,13 +1267,15 @@ function accept_message($req,$offline) {
             $seen[$msg['nonce']]=time();
             save($bucket,$seen);
             $data=$msg['data'];
+            check(!isset($data['display']),'Unexpected display data.');
             if(!$offline && $msg['action']==='software')return sb_receive_offer($data);
             if (!$offline && $msg['action']==='status')return comparison_status($data['items']??null);
-            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)(opt('recovery') || opt('pull_journal') || opt('plugin_journal') || opt('replace_pending'))];
-            check(!opt('recovery'),'Resolve recovery in History first.');
+            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)(opt('recovery') || opt('display_journal') || opt('pull_journal') || opt('plugin_journal') || opt('replace_pending'))];
+            check(!opt('recovery') && !opt('display_journal'),'Resolve recovery in Rollback first.');
             $here=inventory();
             preflight($data['sourceScan']??[],$here);
             $data['destinationScan']=digest($here);
+            if(!$offline && $msg['action']==='display')return display_queue($data,$msg['nonce']);
             $environment=digest([$data['sourceScan'],$here]);
             if(!$offline && $msg['action']!=='preview'){
                 check(($data['state']['environment']??null)===$environment,'Environment changed since preview.');
@@ -1335,6 +1366,7 @@ function translate_content($value,$from,$uploads,$map) {
         if (isset($value['url'],$value['id']) && is_numeric($value['id']) && isset($map[$value['id']])) $value['id']=$map[$value['id']];
         foreach ($value as $key=>$item) $value[$key]=translate_content($item,$from,$uploads,$map);
     } elseif (is_string($value)) {
+        if(is_serialized($value))return copy_replace($value,[$uploads=>wp_get_upload_dir()['baseurl'],$from=>site()]);
         $value=str_replace(trailingslashit($uploads),trailingslashit(wp_get_upload_dir()['baseurl']),$value);
         $value=str_replace(trailingslashit($from),trailingslashit(site()),$value);
         if ($value===$from) $value=site();
@@ -1345,12 +1377,25 @@ function translate_content($value,$from,$uploads,$map) {
 }
 function adjusted($r,$pkg,$from,$map) {
     if ($pkg['uploads']==='{{sitebridge_uploads}}') $from='{{sitebridge_home}}';
+    $refs=sync_resolve($r['refs']??[]);
+    unset($r['refs']);
     $raw=$r['meta']['_elementor_data']??'';
     $r=translate_content($r,$from,$pkg['uploads'],$map);
+    if(has_blocks($r['content'])){
+        $blocks=parse_blocks($r['content']);
+        if(sync_blocks($blocks,$map,$refs,true))$r['content']=serialize_blocks($blocks);
+    }
+    foreach($r['acf']??[] as $key=>$field){
+        if(in_array($field['type'],['image','file'],true) && $field['value']){
+            check(isset($map[$field['value']]),'Unmapped ACF attachment.');
+            $r['acf'][$key]['value']=(string)$map[$field['value']];
+        }
+    }
     if ($raw!=='') {
         $raw=str_replace('\/','/',$raw);
         $raw=translate_content($raw,$from,$pkg['uploads'],$map);
-        $tree=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+        $nodes=json_decode($raw,false,512,JSON_THROW_ON_ERROR);
+        if(sync_templates($nodes,$refs,true))$raw=json($nodes);
         if (array_filter($map,static fn($v,$k)=>$v!==$k,ARRAY_FILTER_USE_BOTH)) {
             $nodes=json_decode($raw,false,512,JSON_THROW_ON_ERROR);
             $walk=static function($node) use (&$walk,$map) {
@@ -1371,9 +1416,11 @@ function adjusted($r,$pkg,$from,$map) {
 }
 function write_row($id,$r,$restore=false) {
     check(current_user_can('edit_post',$id),'Insufficient editing privileges.');
+    sync_acf_check($id,$r);
     $fields=['ID'=>$id,'post_title'=>$r['title'],'post_content'=>$r['content'],'post_excerpt'=>$r['excerpt']];
     $result=wp_update_post(wp_slash($fields),true);
     check(!is_wp_error($result) && $result===$id,'WordPress could not save the item.');
+    foreach($r['acf']??[] as $field)update_post_meta($id,$field['name'],wp_slash($field['value']));
     foreach(META as $key) {
         if(array_key_exists($key,$r['meta']))update_post_meta($id,$key,wp_slash($r['meta'][$key]));
         elseif($restore || $key==='_thumbnail_id')delete_post_meta($id,$key);
@@ -1381,6 +1428,7 @@ function write_row($id,$r,$restore=false) {
     foreach(['_elementor_css','_elementor_element_cache','_elementor_page_assets'] as $key)delete_post_meta($id,$key);
     clean_post_cache($id);
     $now=record($id);
+    check(($now['acf']??[])===($r['acf']??[]),'ACF verification failed.');
     foreach(['title','content','excerpt'] as $key) check($now[$key]===$r[$key],'A destination filter changed the saved text.');
     foreach($r['meta'] as $k=>$v)check(($now['meta'][$k]??null)===$v,'Metadata verification failed.');
 }
@@ -1405,6 +1453,7 @@ function restore($backup,$failure=false) {
 }
 function apply_release($ticket,$reviewed=false,$decisions=[]) {
     $d=opt('pending');
+    check(!isset($d['display']) && !opt('display_journal'),'Finish the display change separately.');
     check((opt('trust')['host']??'')===site() && $d && hash_equals($d['ticket'],$ticket) && $d['expires']>=time() && ($d['source']=== (opt('trust')['from']??'')),'Release expired or disconnected.');
     $plan=pending_plan($d);
     check(!$plan['review'] || $reviewed,'Review environment differences first.');
@@ -1428,6 +1477,7 @@ function apply_release($ticket,$reviewed=false,$decisions=[]) {
     check(inspect($pkg)===$d['state'],'Destination changed during health checks. Preview again.');
     DeploymentRun::phase('Prepare media');
     $map=import_media($pkg);
+    check(inspect($pkg)['items']===$d['state']['items'],'Linked records changed during media import. Preview again.');
     $touched=[];
     try {
         DeploymentRun::phase('Apply content');
@@ -1489,6 +1539,7 @@ function apply_release($ticket,$reviewed=false,$decisions=[]) {
 function operation($input) {
     $action=$input['do']??'';
     $slot='review_'.get_current_user_id();
+    if(str_starts_with($action,'display_'))return display_action($input);
     if(str_starts_with($action,'backup_'))return backup_action($input);
     if($action==='guide_save')return guide_save($input);
     if(in_array($action,['pair_request','pair_decide'],true))return sb_pair_action($input);
@@ -1800,9 +1851,9 @@ function screen(){
         }
         box(match($tab){'content'=>'Content to deploy','waiting'=>'Awaiting approval',default=>'All content'},
             match($tab){
-                'content'=>'New and modified local content appears here when you open this tab. Select up to 20 items. Only supported text, featured images, Elementor layouts and page settings are compared.',
+                'content'=>'New and modified local content appears here when you open this tab. Select up to 20 items. Compare text, media, Elementor, approved ACF fields, block menus and synced patterns.',
                 'waiting'=>'These versions are already in the destination Inbox. Approve or discard them there.',
-                default=>'All supported posts, pages, existing products and Elementor templates. Destination differences alone do not count as local edits.'
+                default=>'All supported posts, pages, existing products, block menus, synced patterns and Elementor templates. Destination differences alone do not count as local edits.'
             });
         $visible=array_filter($catalog,static fn($item)=>$tab==='send'||$item['group']===($tab==='content'?'changes':$tab));
         if (!$target) echo '<a href="'.esc_url(admin_url_for('connections')).'">Connect a destination first</a>';
@@ -1892,7 +1943,8 @@ HTML;
             echo '<input type="file" name="release" required accept=".sbd"> ';
             submit('Review signed file',false,false);
         }
-        if ($pending) {
+        if(isset($pending['display']))display_inbox($pending);
+        elseif ($pending) {
             echo '<p>From '.esc_html($pending['source']).' · Expires '.esc_html(gmdate('Y-m-d H:i',$pending['expires'])).' UTC</p>';
             $valid=$pending['expires']>=time();
             try {
@@ -1905,10 +1957,10 @@ HTML;
                     $was=$id?record($id):[];
                     echo '<details><summary><strong>'.esc_html(ref($r)).'</strong> · '.($id?'Update #'.(int)$id:'New draft').'</summary>';
                     echo '<p>'.esc_html(sync_summary($reviews[$i])).'</p>';
-                    foreach(['title','excerpt','content','meta'] as $k) {
-                        if (($was[$k]??null)===$r[$k])continue;
+                    foreach(['title','excerpt','content','meta','acf'] as $k) {
+                        if (($was[$k]??null)===($r[$k]??null))continue;
                         echo '<h4>'.esc_html(ucfirst($k)).'</h4>';
-                        foreach(['Current'=>$was[$k]??null,'Incoming'=>$r[$k]] as $label=>$value){
+                        foreach(['Current'=>$was[$k]??null,'Incoming'=>$r[$k]??null] as $label=>$value){
                             if(is_array($value)&&!empty($value['_elementor_data']))$value['_elementor_data']=json_decode($value['_elementor_data']);
                             echo '<b>'.esc_html($label).'</b><pre>'.esc_html(json_encode($value,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)).'</pre>';
                         }
@@ -1934,6 +1986,7 @@ HTML;
         }
         echo '</section>';
     } elseif ($tab==='history') {
+        display_history();
         sb_recovery_guide(true);
         sb_site_recovery();sb_plugin_recovery();
         if(MANUAL_DELIVERY)pull_recovery();
