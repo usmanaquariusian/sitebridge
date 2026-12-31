@@ -10,12 +10,13 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.9.0';
+const VER = '6.0.0';
 const MANUAL_DELIVERY = true;
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/sync.php';
 require_once __DIR__.'/automation.php';
 require_once __DIR__.'/security.php';
+require_once __DIR__.'/developer.php';
 require_once __DIR__.'/backups.php';
 require_once __DIR__.'/replace.php';
 if(MANUAL_DELIVERY)require_once __DIR__.'/pull.php';
@@ -1802,7 +1803,7 @@ function screen(){
     if(!admin_ok())wp_die('Access denied.',403);
     diagnostics();
     global $wpdb;
-    $tabs=['backups'=>'Backups','guide'=>'Setup guide','copy'=>'Import site','export'=>'Export site','checks'=>'Environment','overview'=>'Home','setup'=>'CI/CD','github'=>'GitHub','changes'=>'Summary','content'=>'Content','plugins'=>'Software','database'=>'Database','send'=>'All content','waiting'=>'Sent','inbox'=>'Notifications','history'=>'Rollback','connections'=>'Standard','gitsettings'=>'GitHub','security'=>'Security and audit','log'=>'Diagnostics'];
+    $tabs=['backups'=>'Backups','guide'=>'Setup guide','copy'=>'Import site','export'=>'Export site','checks'=>'Environment','overview'=>'Home','setup'=>'CI/CD','github'=>'GitHub','changes'=>'Summary','content'=>'Content','plugins'=>'Software','database'=>'Database','send'=>'All content','waiting'=>'Sent','inbox'=>'Notifications','history'=>'Rollback','connections'=>'Standard','gitsettings'=>'GitHub','sites'=>'Sites','security'=>'Security and audit','log'=>'Diagnostics'];
     $tab=sanitize_key(wp_unslash($_GET['tab']??'overview'));
     if(!isset($tabs[$tab]))$tab='overview';
     $pending=opt('pending');
@@ -2061,6 +2062,8 @@ HTML;
             if (!$i){form('restore',$tab,digest($b));submit('Restore latest',true,false);}
         }
         echo '</section>';
+    } elseif ($tab==='sites') {
+        tools_panel();
     } elseif ($tab==='security') {
         security_panel();
     } elseif ($tab==='log') {

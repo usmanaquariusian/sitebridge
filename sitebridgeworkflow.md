@@ -1,6 +1,64 @@
 # SiteBridge workflow and recovery guide
 
-**5.9.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**6.0.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## Developer tools
+
+### Monitor independent WordPress sites
+
+Open **Advanced → Sites**. The local card works immediately. Each refresh checks up to six remote sites visible to the signed-in administrator. The dashboard reports the SiteBridge version, environment, recovery flags, reservation, pending inbox and availability of a content rollback point. It cannot prove that a homepage works. Sign in to the selected site to change it.
+
+1. On a trusted machine, generate a fresh random 32-byte value for each destination. For example, run `openssl rand -hex 32` privately. Keep the 64 lowercase hex characters in a secret manager. Compute the SHA-256 hex digest of those **characters**, without a newline, using `php -r 'echo hash("sha256", trim(fgets(STDIN))), PHP_EOL;'` with the key on standard input.
+2. On the monitored site, inject the digest as the environment variable `SB_STATUS_HASH`. Put the following line in its wp-config.php before WordPress boots. Remove the definition to revoke access. Replace the digest and the client secret together to rotate.
+
+```php
+define('SITEBRIDGE_STATUS_HASH', getenv('SB_STATUS_HASH'));
+```
+
+3. On the dashboard host, inject the original key as `SB_STORE_KEY`. Configure trusted HTTPS WordPress home URLs without a trailing slash, query or port. Use the actual dashboard administrator IDs as integers. Keep secrets and site configuration out of Git, exports, HTTP debug logs and build output.
+
+```php
+define('SITEBRIDGE_SITES', [
+    'Store staging' => [
+        'url' => 'https://staging.example.org',
+        'key' => getenv('SB_STORE_KEY'),
+        'users' => [42],
+    ],
+]);
+```
+
+4. If using SITEBRIDGE_ACCESS, grant the `monitor` group for the current environment. Each remote card also requires a matching users entry. A remote host needs HTTPS detected inside WordPress, public DNS reachability and pretty REST URLs. No redirects are followed. Each request has a three-second timeout. A denied or malformed reply shows Unavailable.
+
+### Status checks from CI
+
+POST an empty body to `/wp-json/sitebridge/v1/status` over HTTPS with the key in `X-SiteBridge-Status`. Exclude this route from caching and header logging. The key grants read-only status access. One active key per monitored installation means all clients with that key share its rotation schedule. A successful response looks like this.
+
+```json
+{"version":"6.0.0","environment":"staging","attention":false,"reserved":false,"pending":false,"rollback":true}
+```
+
+Copy [tools/status.py](tools/status.py) into the trusted website repository. Merge [GitLab CI](tools/gitlab-ci.yml) into .gitlab-ci.yml or the [Bitbucket example](tools/bitbucket-pipelines.yml) into bitbucket-pipelines.yml. Set SB_URL, SB_ENV (staging or production) and secured SB_STATUS_KEY in the runner. Restrict secrets to trusted protected branches and deployment environments. Never expose secrets to pull request code. GitLab checks protected pushes. In Bitbucket, restrict the staging deployment to trusted branches before running the custom sitebridge-status pipeline.
+
+The check fails on a wrong environment, redirect, authentication failure, pending work, reservation or recovery alert. A passing result provides no deployment lock. These examples support status checks only. Repository authorization, push, pull and promotion remain GitHub features.
+
+### WP-CLI
+
+Run from the WordPress root as a trusted operator. Select an administrator allowed by monitor and the relevant operation policy. Replace the example URL and user. Use the exact home URL without a trailing slash.
+
+```sh
+wp sitebridge status --user=42
+wp sitebridge backup --user=42 --confirm=https://staging.example.org
+wp sitebridge apply --user=42 --confirm=https://staging.example.org --id=REVIEWED_APPLY_ID
+wp sitebridge rollback --user=42 --confirm=https://staging.example.org --id=REVIEWED_ROLLBACK_ID
+```
+
+Configure private backup storage first. Review Notifications and compare the pending content in WordPress. Copy the current apply_id from status. For rollback, inspect the latest content point under Rollback and copy rollback_id from a fresh status query. Stop and review again if either ID changes. WP-CLI uses the normal deployment lock, access policy, recovery and audit. Resolve conflicts, display settings and environment review in WordPress. Production content writes require the browser confirmation flow. For an unavailable WordPress host use the independent recovery kit.
+
+### Temporary preview
+
+On a trusted development computer with Docker Compose and Python 3.10+, run `python tools/preview.py --minutes 30` from a reviewed checkout. It downloads official container images, creates a fresh single-site database and mounts the plugin source read-only. The URL and temporary administrator credentials appear in your terminal. Use a private terminal and synthetic content. Local processes and Docker administrators can access the preview. Images use moving tags.
+
+Choose an available loopback port with --port. The default is 18761. The foreground process removes its generated Compose project and volumes after 1–120 minutes or Ctrl+C. Keep it running. A crash, forced termination or Docker outage can interrupt cleanup. Inspect the printed project name with Docker Desktop and remove only that preview's resources after verifying ownership. Use --smoke for an installation, WP-CLI and homepage check followed by immediate cleanup. Hosted clones and WordPress Multisite remain outside this workflow.
 
 ## 5.9.0 security and collaboration
 
