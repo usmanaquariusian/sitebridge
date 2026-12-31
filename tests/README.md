@@ -1,0 +1,28 @@
+# Disposable integration check
+
+For 5.3.0, the target phase also includes guide.php. Run both the fresh and populated sequences with the selected PHP binary for MySQL and MariaDB. The tests use the source plugin from this repository. Test the built ZIP separately via Plugins → Upload Plugin and confirm the one-time setup link, saved checklist and selected GitHub scope.
+
+Run python tests/check-receiver.py for portable receiver tests and python tests/check-stream.py for the download test. The former does not run a Linux server or contact a website.
+
+For a directory check, install Plugin Check and activate the packaged SiteBridge build on a disposable single site. Under Tools → Plugin Check choose SiteBridge, select the Plugin Repo category and run it. Repeat with all standard categories. Capture the version, environment, counts and limitations. See [the 5.3.0 results](../docs/testing-5.3.0.md).
+
+
+For the optional WordPress installer test use a new random base and an empty _b database. Copy only wp-admin, wp-includes and wp-settings.php into the local temporary directory named RANDOM_BASE_core. Never symlink these or use a running site as the root. Set SB_TEST_SOFTWARE=1 and invoke target with this disposable core path. The fixture uses a synthetic plugin, simulated WordPress.org metadata and a local ZIP. It verifies source approval, signed release receipt, version checks, install, automatic and manual file recovery. Clear the variable and remove the disposable test files and database afterwards.
+
+Set SB_MIGRATION_ONLY=1 to stop after migration verification. SB_TEST_PORT can select a local database server per invocation. Use the same server for source and its _a database, and the destination server for all _b modes. Never use application databases for fixtures.
+
+The expanded 5.1.5 compatibility matrix used a temporary variation of the fixture. Set the table prefix and literal SQL table references to shop7_, change the source URL to https://local.test/subdir and the theme slug to test-theme, and include a sample active plugin, a zero-byte media file and a nested serialized option with multilingual text. Check the active plugin file, empty file size, text and rewritten URL in both populated and verify modes. The release matrix is in sitebridge.md.
+
+Run only on a dedicated local test server. The CLI fixture installs two throwaway WordPress sites. It creates temporary content under the system temp directory, simulates web requests, generates an ephemeral GitHub signing key and exercises file and database changes. It uses mocked GitHub and health responses. It does not authorize a real app or prove production delivery.
+
+1. Supply WordPress core, PHP CLI with mysqli, OpenSSL, Sodium and zlib, and local MySQL. Use a dedicated database account with privileges limited to two empty test databases. Export SB_TEST_USER and SB_TEST_PASSWORD for the process. On Windows set OPENSSL_CONF to your OpenSSL configuration path if needed.
+2. Pick a random base name of the form sbt_ followed by 12 lower-case hexadecimal characters. Create empty databases by appending _a and _b to that name. Do not reuse existing databases or directories.
+3. For each mode in order (source, target, restore, verify), run the following from the repository root, replacing the three placeholder arguments.
+
+```text
+php tests/integration.php MODE RANDOM_BASE /absolute/path/to/wordpress /absolute/path/to/sitebridge
+```
+
+For the existing-site test use a second fresh pair of disposable databases. Run source, target, populated and undo in that order. This covers versioned recovery, destination-only tables, overwritten files and failure rollback.
+
+4. Require a zero exit code for each invocation. Confirm the fixture rejects incorrect keys, interrupted uploads, occupied destinations, unapproved production pulls, unhealthy sites and changed files. Inspect the restored data and file rollback results. Remove only these throwaway databases and the matching temporary directories and .sbc file afterwards.

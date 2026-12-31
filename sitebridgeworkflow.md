@@ -1,18 +1,97 @@
 # SiteBridge workflow and recovery guide
 
-Applies to **4.1.0**. See [sitebridge.md](sitebridge.md) for the current deployment, evidence, release history and upgrade checklist. Open **Tools → Deployment Manager** in WordPress admin.
+**5.3.0 test build**. The stable tag remains v4.1.0. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## Guided setup
+
+Use SiteBridge → Setup guide. Confirm Local, Staging or Production, then select Standard, GitHub manual delivery or Advanced CI/CD on the sender. Refresh the checklist after approval. Local verifies outgoing trust, whereas a receiver shows saved incoming trust. This is separate from checking that a workflow ran. The guide stores preferences per site and leaves WordPress environment, existing credentials and restore protections alone. A site copy excludes those preferences. Revisit the guide after import. For screenshots see [the walkthrough](README.md).
+
+## Retrying a 5.2.0 software push
+
+Upgrade the sender to 5.2.1 if a plugin push reported an invalid or reserved source URL. Review the same version under Changes → Software and push again. An identical branch record is reused. Confirm the request in Notifications before updating. Match SiteBridge versions on both sites before transferring content.
+
+## Start here
+
+Home shows the configured connection types. Standard verifies the outgoing site with a signed scan. Incoming status means a source was approved. GitHub and CI/CD cards reflect saved authorization and delivery configuration. Check Actions for the actual deployment result. Home and Changes refresh comparisons. Notification counts cover requests and releases. Counts do not represent every database row.
+
+1. Export site downloads an encrypted backup. Import site restores a fresh or isolated existing destination. Rollback groups site copies, approved content, GitHub commits, pulled files and the last temporary plugin snapshot.
+2. Settings → Standard accepts a destination URL. Open Notifications there and verify the sender’s address and ten-character code from the source Settings before approving. The address is self-reported. Reject unknown requests. Requests expire in 30 minutes. Existing trust remains intact. Disconnecting a destination locally does not revoke its trust. Revoke on the receiver as well.
+3. Settings → GitHub authorizes an independent GitHub App on each site. Choose one private repository. Map staging and live to existing protected branches, normally staging and main. Existing installations keep previous branch names. Choose manual delivery on all sites to push local code, open Changes → GitHub on staging to review and pull, then promote the reviewed staging commit and pull on the live site. Pair while files match. Review repository access separately from Standard.
+4. Settings → CI/CD shows the connected Actions workflow. A push can immediately run workflows. Do not also enable manual code pulls on the same receiving branch. Configure protection, server secrets and an independent receiver. Existing workflow files must listen on the chosen branches. See Advanced → Environment and Diagnostics to troubleshoot.
+5. Changes → Software compares versions and activation. Both sites need 5.2 or newer and Standard trust. For active WordPress.org plugins, send a version for approval. A connected private GitHub sender writes a version record under .sitebridge/plugins/ and sends a signed notification. Manual receivers verify the current branch record. Receivers without a manual repository rely on the signed notification. If delivery fails after the commit, retry notification from the sender. Committing a version does not install the plugin. Open Notifications within 24 hours on the receiver. Check the origin, backup and version, then choose Pull and update. The receiver requires direct filesystem access, a private temp directory, ZipArchive and that exact update in its WordPress.org feed. No vendor packages, new plugins, downgrades or SiteBridge self-update. Refresh Changes → Database after installation and complete native plugin migrations before sending content.
+6. Changes → Content lists local edits. All content lists eligible items, including synchronized records. Send up to 20 for approval under Notifications. Database is a read-only comparison of selected settings, table structures and native version markers. It cannot copy raw row edits or undo database migrations.
+7. File rollback needs the unmodified current version and an intact private temporary ZIP. Only the latest successful plugin update is retained. Host cleanup or container recreation can remove it. Keep independent backups. A failed health check attempts automatic file recovery. A fatal error, outage, inaccessible administrator or irreversible database upgrade may require host-level recovery. Reverting a branch does not undo an applied plugin or database change. Decline corresponding pending requests on the receiver.
+
+## Migration compatibility in 5.3.0
+
+Single-site only. Use separate databases, identical WordPress core versions and matching table prefixes. The 5.3.0 receiver accepts 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1 and 5.3.0 backups. Choose staging, development or local for the destination. Keep production protected.
+
+Check HTTPS admin access outside localhost, administrator installation rights, PHP 8.1 or later with mysqli, OpenSSL, Sodium and zlib, private temporary storage, writable content paths, working loopback, and enough time and space for both copies. Use compatible SQL engines, collations and table definitions. Views, triggers, foreign keys, generated columns and unusual table definitions can block migration. The encoded record limit is 16 MiB. Supply separate plans for offloaded media, custom content outside exported roots, configuration, licenses, core and server rules. Test third-party plugins and serialized data on an isolated copy.
+
+## Health checks in 5.1.4
+
+Restore checks wait up to 45 seconds and retry once for up to 15 seconds on a transport timeout only. A redirect, error response, malformed page or failed TLS check still blocks the operation. Existing-site replacement tests the homepage with the first upload chunk, before the database import and again after switching tables. Preflight failures leave the site in place. After a switch, wait for the rollback result. Compare the reported UTC time to the server logs. Do not disable HTTPS verification or bypass authentication. Previous backups through 5.1.3 remain supported.
+
+## Restore panel in 5.1.3
+
+Choose the method before selecting a file. Changing methods reloads the form. Verify the destination under the highlighted method. Choose the encrypted file and enter its original key. Review each confirmation, type the destination exactly and enter REPLACE for an existing site. Earlier 5.1.2 backups remain compatible.
+
+## Recovery checks in 5.1.2
+
+The preflight loads the homepage before recording file hashes. Replacement reads and verifies the entire archive, including earlier 5.0.2, 5.1.0 and 5.1.1 backups. It leaves uploads/elementor/css/*.css and uploads/elementor/design-system-sync/design-system-sync.css to Elementor. Its cache is cleared after switching and on rollback. Media, screenshots, fonts and source files keep their conflict checks. Fresh installs retain the original file handling.
+
+If recovery reports a changed file, review the relative path, pause edits or background activity and retry. A conflict during snapshot creation precedes installation and the database switch. Do not delete earlier recovery tables manually.
+
+## Replace an existing staging site
+
+1. Keep staging private and stop outside writes. Take and verify an independent database and filesystem backup. Allow enough storage for the encrypted upload, staged files, old database and recovery records. Configure WP_ENVIRONMENT_TYPE as staging on the actual test host. Disable external object caching, real payments, emails, scheduled jobs and webhooks. Never relabel a live site.
+2. Install standalone 5.3.0 on the receiver. It accepts the original 5.0.2 .sbc format with its matching private key. WordPress version and database prefix must match. The source URL must differ. Existing paired sites are supported. Resolve pending deployments first.
+3. Open Site copy and choose Replace existing website. Verify the target, enter REPLACE and the full URL, select the backup and key, confirm isolation and submit. Keep this tab open. Sign back in with the source administrator. This replaces users, posts, settings, orders and other prefixed tables. It does not merge newer data. URLs are rewritten and destination configuration is retained. The matching incoming trust is retained. Reauthorize outbound connections separately.
+4. The plugin reads the archive into staged tables and private temporary storage. Incoming matching paths are replaced when different. Files absent from the archive stay on disk, so review stale plugins, uploads and MU files. Linked or conflicting read-only paths block replacement. It keeps the old tables outside the active prefix and a separate table of prior file bytes. Secure these as sensitive data.
+5. Check site health, accounts, content, assets and environment-specific integrations. To reverse, isolate writes again, open Rollback, expand Roll back website, enter the exact address and ROLL BACK and confirm. It switches back to the old users and database. Later transactions stop being live. Later file conflicts and schema changes may require host intervention. Retained tables are not automatically purged.
+6. On a caught failure the importer attempts to reverse the cutover. After a process kill, outage, interrupted file replacement or inaccessible admin, keep the site isolated and use the independent host snapshot. Review recovery data before another restore. PHP, proxy and database limits still apply. Re-enable services only after verifying staging credentials and side effects.
+
+## A. First copy to staging
+
+1. Use a trusted single-site source and a new, disposable installation with matching WordPress version, SiteBridge version and database prefix. Install the standalone ZIP on both. Do not duplicate a must-use installation. Back up independently. Stop edits, jobs and checkout writes while exporting. This is a streaming copy, not a point-in-time transaction across all storage engines.
+2. On the **new host only**, set WP_ENVIRONMENT_TYPE to staging, development or local. For staging the WordPress configuration line is `define('WP_ENVIRONMENT_TYPE', 'staging');`. Never relabel production. Keep staging private, block real mail, outbound webhooks, payment calls and scheduled processing outside the plugin. Allow the site's own homepage health check. Use the default upload layout, a clean database, one initial administrator, no additional active plugins, no external object cache and no existing SiteBridge connections. Leave WordPress core and wp-config.php in place.
+3. In **Export site**, save the generated 64-character recovery key in a password manager before downloading. Keep it separate from the file. Refreshing the page generates a different key. Download the encrypted backup and let it finish. Since 5.0.2 the response streams in 512 KiB chunks and includes the archive length. If a download is unexpectedly small or interrupted, discard it and create a new backup with its own key. Exclude admin-post.php from page buffering and proxy compression if streaming is blocked. SiteBridge uses Sodium secretstream with compressed, authenticated blocks. Do not rename another migration tool's archive to .sbc.
+4. On the receiving site open **Import site**, select the file, supply the original key, enter the exact home URL, review the replacement warning and restore. Only import your own trusted archive. A person holding the key could craft executable code or database definitions. The archive includes users, orders, password hashes, customer data and potentially live vendor secrets. Restrict and delete copies when no longer needed.
+5. With JavaScript enabled the browser sends 4 MiB fragments with an upload limit of at least 8 MiB and 512 KiB otherwise. The recovery key is submitted separately at the end. A failed upload restarts from the beginning. Temporary encrypted fragments are removed after import or by a scheduled cleanup after 24 hours. If cron is disabled, check the private temporary directory for abandoned files. Without JavaScript, normal PHP POST and upload limits apply.
+6. SiteBridge validates the environment, builds shadow tables, streams files and remaps home, site and upload addresses, including ordinary serialized strings. Existing differing files cause a conflict. The cutover uses a multi-table rename, flushes cache and probes the homepage. On a caught failure it attempts to switch back and remove newly created files. A timeout, power loss, fatal error or storage failure may leave partial files and tables. Rebuild the disposable destination or use host recovery if interrupted. Keep ample disk space for temporary files, database copies and uploads. The export and final restore each run in one server request. Server and proxy timeouts still apply.
+7. Sign in with the **source administrator**. Original tables remain under the reported random prefix ending in _o followed by a number. Review before cleaning up via the database administrator. Save permalinks, regenerate derived assets and check themes, media, settings, accounts and rewritten URLs. Rotate sensitive integration credentials. Confirm external services are safe before removing isolation. Reconnect each site's own identity.
+
+**Scope.** Copies prefixed base tables and regular files in themes, plugins, MU plugins, uploads and languages. Excludes core, server configuration, the standalone plugin itself, its pairing/options, user sessions and application passwords, transient caches, cron schedule, hidden files, linked directories, selected backup/cache folders, upload executables and selected private file extensions. Review custom MU integrations, domain-specific code, custom upload paths, object storage, drop-ins and scheduled jobs separately. Imported archives are not anonymized. A quoted trigger enum label is supported as of 5.0.1. Views, database triggers, foreign keys, generated columns, unusual SQL definitions, some serialized objects, nonstandard paths, records over 16 MiB encoded and multisite are outside the supported baseline. No .wpress compatibility.
+
+## B. Standard content
+
+Use **Settings → Standard** to pair local with staging and optionally staging with production. Do this before configuring GitHub. The site copy does not carry over SiteBridge trust. Use **Advanced → Environment** to review differences. Approve content only after the code and dependencies match. Sections 5–8 below describe comparisons, supported fields, diagnostics and recovery.
+
+## C. Manual GitHub delivery
+
+1. Use a private repository for the **website**, separate from this plugin repository. Prepare protected staging and production branches at the same initial files as the two receiving installations. Include only managed, supported paths under wp-content. Restrict branch writers and require appropriate reviews. Do not run an automatic deployment workflow on these branches. Switching SiteBridge modes does not turn off existing Actions.
+2. Open **GitHub** on each installation and register a separate app. On local and staging select **Connect local or staging**. For live choose **Connect production · read only**. Install each app on only this site repository. Select the matching site role under manual delivery. Receivers verify existing file hashes before pairing. Pair before modifying the source. A destination mismatch requires review, not an automatic overwrite.
+3. Change tracked theme or MU code locally. Review paths in **GitHub**, inspect diffs, then **Push to Staging**. The branch advances and waits for a pull. Refresh staging Home or open GitHub to see the current commit and files. Detection is on page load, not a background webhook.
+4. On staging, inspect the commit comparison and select **Pull to Staging**. A changed branch, locally edited files or a managed file addition/deletion blocks application. Each file must be writable through its parent folder. SiteBridge checks Git blob IDs, PHP syntax, file contents, prior state and homepage health. It records the previous bytes before replacing individual files. No local Git executable is required.
+5. Test staging. For promotion, the incoming staging head must match the verified staging baseline and the managed files must still match. If the production branch is missing, create it at the approved initial live files first. Confirm promotion by typing production. The staging app places reviewed code on the production branch. On live inspect the comparison and type production again to **Pull to Production**. Treat branch permissions as a security boundary. Anyone who can write that branch can propose executable code. A pull does not prove who approved a commit.
+6. If a pull health check fails, the plugin attempts to reverse the file writes. **Rollback → Restore previous files** restores one local pull if no newer edits conflict. The branch stays unchanged, so the same update may be offered again. Use the sender's code rollback to publish a reversal commit separately. Disconnecting removes the local restore point. Maintain an external backup and recovery channel in case WordPress cannot boot.
+7. Content still travels through Standard. Submit and approve the local-to-staging batch and then the staging-to-production batch separately. Do not restore a new site copy over existing business records.
+
+## D. Advanced automatic delivery
+
+The following workflow-based instructions apply only to Advanced. For manual delivery use section C instead. The automatic receiver is an alternative to the pull action.
 
 ## 1. Choose the right action
 
 | What changed | What to do | How to confirm |
 | --- | --- | --- |
-| Tracked theme CSS, PHP, JS or supported MU code | On the sender choose Overview → Review code → Push to Staging | Check the exact commit in Actions, confirm the deploy job ran, then visit the destination. |
+| Tracked theme CSS, PHP, JS or supported MU code | On the sender choose GitHub → Push to Staging | Check the exact commit in Actions, confirm the deploy job ran, then visit the destination. |
 | Elementor layout, post, page or supported product text | Choose Changes → select records → preview → send. Open Inbox on the receiver and approve. | Inspect the receiving page and refresh the sender. Publish new drafts separately. |
 | Both code and content | Deploy code first. Match dependencies and complete native database upgrades. Refresh, then send content. | Resolve blockers and investigate warnings before approval. |
 | Vendor plugin version | Use the vendor installer. | Compare installed versions, activation, native DB markers and site health. |
 | Settings, menu, new product, arbitrary custom field or schema | Plan a separate reviewed migration or use the owning plugin's controls. | Verify the actual setting or data at the destination. |
-| Need a copy of GitHub files | Use Pull ZIP from GitHub. Sign in to GitHub if prompted. | Inspect the downloaded archive. Local files, Git refs and database remain unchanged. |
-| Need to undo a release | Use History on the code sender or the content receiver. See section 8. | Recheck the site and latest commit or content state. |
+| Need a copy of GitHub files | Use Download ZIP. Sign in to GitHub if prompted. | Inspect the downloaded archive. Local files, Git refs and database remain unchanged. |
+| Need to undo a release | Use Recovery on the code sender or the content receiver. See section 8. | Recheck the site and latest commit or content state. |
 
 **A GitHub push does not synchronize the WordPress database.** Sending content places a proposal in the destination Inbox. Approval applies only selected supported fields. A successful code run does not approve content.
 
@@ -44,24 +123,25 @@ GitHub repository authorization, server delivery and WordPress trust are separat
 
 ### Pair the WordPress sites
 
-1. On local, open **Connections**. Copy the displayed source home URL and public signing key. Never transmit salts or private keys.
-2. On staging, verify that URL and public key independently. Enter them under **Trusted source**. Trust only a site whose administrators may publish unrestricted HTML. Replacing or revoking trust clears pending content.
-3. On local, save the staging HTTPS home URL under **Destination home URL**. Use the canonical home address without a query string or fragment. Refresh Overview to test the comparison.
+1. On local, open **Settings → Standard**. Enter the destination home URL and request a connection.
+2. On staging, open **Notifications**, check the sender and type the verification code from its Settings. Only approve a source whose administrators you trust to publish unrestricted HTML.
+3. Return to local Home and refresh the comparison. Disconnect on both sites to revoke trust.
+
 4. Pair content before final GitHub configuration. Changing the outgoing destination invalidates the saved GitHub destination binding. Reconfirm the repository and direction.
 5. For production later, repeat with staging as sender and live as receiver. Avoid trusting local directly on live.
 
 ### Prepare GitHub
 
-1. Create an existing `staging` branch with reviewed files at their WordPress-relative paths. Prepare `production` when needed. Keep only supported managed files under `wp-content`. Exclude WordPress core, SQL, uploads, credentials, caches and environment configuration. Use a private repository whenever code is confidential.
+1. Create an existing `staging` branch with reviewed files at their WordPress-relative paths. Prepare `main` or your selected live branch when needed. Keep only supported managed files under `wp-content`. Exclude WordPress core, SQL, uploads, credentials, caches and environment configuration. Use a private repository whenever code is confidential.
 2. Protect release branches and workflow changes. Allow the approved app to perform only the intended updates. If repository rules require a pull request for every change, the direct push may be refused. Use the repository's review process.
-3. On the sender choose **GitHub → Connect GitHub**. Create the private GitHub App in your account, return to WordPress and install it using **Only select repositories**. Select exactly one active repository. Use a separate app on each sender.
+3. On the sender choose **Settings → GitHub**. Create the private GitHub App in your account, return to WordPress and install it using **Only select repositories**. Select exactly one active repository. Use a separate app on each sender.
 4. For an existing pipeline, review its trigger, deployment destination, backups and health checks. Skip generation if it is already correct. For a new pipeline, complete the next section before selecting **Connect repository**.
 
 ### Configure the server and generate a workflow
 
 The generic recovery kit is separate from the plugin ZIP. Its README contains the restricted SSH entry and scheduled recovery examples. The supplied workflow targets a Linux SSH receiver. Hosts without compatible SSH or filesystem access need an alternative pipeline.
 
-1. In **Setup**, choose **Preview staging.yml**. The generator reads the selected branch head and tree. It needs 1–400 supported existing files under wp-content and rejects an existing workflow of the same name. Compare the list against the intended site. Copy the exact paths into the receiver configuration.
+1. In **Advanced → Automation**, choose **Preview staging.yml**. The generator reads the selected branch head and tree. It needs 1–400 supported existing files under wp-content and rejects an existing workflow of the same name. Compare the list against the intended site. Copy the exact paths into the receiver configuration.
 2. Install the kit's `receiver.py` and administrator-controlled configuration outside the webroot. Configure the real WordPress root, private state directory, HTTPS site and expected response markers. Include a dynamic probe that bypasses page caches. Give the deployment account write access only where required. The receiver expects existing regular files and rejects mismatched archives.
 3. Configure a dedicated restricted SSH key with a forced receiver command. Keep the deployment user out of the Docker group. Schedule the kit's `--recover` check every minute as that user for interrupted jobs. Test permissions and failure handling.
 4. In GitHub create a matching environment restricted to the release branch. Store `SITEBRIDGE_TARGET`, `SITEBRIDGE_KEY`, `SITEBRIDGE_KNOWN_HOSTS` and optional `SITEBRIDGE_PORT`. Verify host keys independently. Separate staging and production credentials and require a production reviewer.
@@ -72,17 +152,17 @@ The generic recovery kit is separate from the plugin ZIP. Its README contains th
 
 ## 4. Normal code release
 
-1. On the sender open **Overview → Review code**. Check the repository, branch, commit, workflow result, changed paths and excluded files. Review actual file diffs separately if needed. The dashboard lists paths.
+1. On the sender open **GitHub**. Check the repository, branch, commit, workflow result, changed paths and excluded files. Review actual file diffs separately if needed. The dashboard lists paths.
 2. The plugin compares GitHub blob IDs with normalized UTF-8 text in the active theme and supported MU paths. Environment inventory normally checks top-level MU PHP plus active stylesheet and functions files, with site-specific additions. GitHub discovery also scans the active theme recursively. These lists can differ.
 3. Untracked files are excluded. Add new files separately after review. Missing tracked files, unsupported paths, links or conflicting staged content can block release. Avoid automatic deletes. The local upload limit is 4 MiB per file and 6 MiB combined changed text.
 4. Confirm the review and click **Push to Staging**. SiteBridge rechecks the reviewed state, source contents and remote head. It creates a Git tree and commit through the GitHub API and updates the branch without forcing it. A stale review must be repeated.
-5. GitHub Actions runs in GitHub infrastructure. Open the run for that commit and verify validation **and deployment**. A queued commit or skipped deploy job does not prove a server update. Inspect the destination independently and refresh Overview.
+5. GitHub Actions runs in GitHub infrastructure. Open the run for that commit and verify validation **and deployment**. A queued commit or skipped deploy job does not prove a server update. Inspect the destination independently and refresh Home.
 6. The API commit does not advance a separate local Git checkout. Before editing through Git again, inspect status and fetch the branch. Reconcile any worktree changes before fast-forwarding. Never force-push over newer work.
 7. For future production promotion, verify staging first. The staging sender must match the tracked staging code, and the exact staging commit must have a successful push workflow. Type `production` to confirm. SiteBridge uses staged Git blobs to create a new production commit. It does not merge the entire staging branch. Confirm any GitHub environment approval and repeat verification.
 
 ## 5. Plugins, database checks and sequencing
 
-Open **Overview → Refresh status**. The signed scan compares core, SiteBridge, theme, plugin activation and versions, selected code fingerprints, runtime, database version markers, schema and settings.
+Open **Home → Refresh status**. The signed scan compares core, SiteBridge, theme, plugin activation and versions, selected code fingerprints, runtime, database version markers, schema and settings.
 
 - **Blockers** include code mismatch, core or theme mismatch, incompatible active plugins, reported native upgrade issues, pending review and unresolved recovery. Resolve the indicated cause and rescan.
 - **Warnings** include runtime differences, inactive or explicitly environment-specific plugins, schema and selected settings differences. Verify the cause before checking the destination review box. A warning is not a migration.
@@ -136,10 +216,10 @@ To disconnect GitHub, remove the stored connection in WordPress and separately r
 
 | Failure | First action | Recovery boundary |
 | --- | --- | --- |
-| Wrong code, latest SiteBridge commit | On the sender open History, inspect the previous commit and confirm **Roll back code**. Watch the new Actions run. | Creates a new commit restoring the previous tree. Requires the same connection, latest matching head and expected parent. A newer commit or prior rollback requires separate Git review. Keeps up to 25 receipts. |
+| Wrong code, latest SiteBridge commit | On the sender open Recovery, inspect the previous commit and confirm **Roll back code**. Watch the new Actions run. | Creates a new commit restoring the previous tree. Requires the same connection, latest matching head and expected parent. A newer commit or prior rollback requires separate Git review. Keeps up to 25 receipts. |
 | Site unavailable after delivery | Check the Actions job and external receiver logs from outside WordPress. Verify the restored files and site. | The generic kit uses its configured private state directory and scheduled recovery. The branch can remain ahead of restored files. Reconcile before retrying. |
-| Incorrect approved content | On the receiving site open History → Restore latest. Check edit locks and newer changes. | Keeps five recent snapshots. Restores supported fields and trashes newly created drafts. Imported media, external side effects, orders and full plugin migrations are outside the snapshot. |
-| Content write interrupted | Inspect receiving History and Diagnostics. Use **Recover previous content** if offered after reviewing current values. | Caught errors attempt restoration. An unresolved recovery journal pauses incoming updates. Do not erase it to bypass a conflict. |
+| Incorrect approved content | On the receiving site open Rollback → Restore latest. Check edit locks and newer changes. | Keeps five recent snapshots. Restores supported fields and trashes newly created drafts. Imported media, external side effects, orders and full plugin migrations are outside the snapshot. |
+| Content write interrupted | Inspect receiving Recovery and Diagnostics. Use **Recover previous content** if offered after reviewing current values. | Caught errors attempt restoration. An unresolved recovery journal pauses incoming updates. Do not erase it to bypass a conflict. |
 | WordPress or database cannot start | Use host access and tested backups. Check PHP-FPM, database and web server logs. | SiteBridge's admin interface cannot operate while WordPress is down. Reconcile newer transactions before any database restore. |
 
 ### Frequent issues
@@ -149,7 +229,7 @@ To disconnect GitHub, remove the stored connection in WordPress and separately r
 - **Unexpected local changes or no Push button.** Verify the branch, file list, exclusions, GitHub permissions and any pending release. A ZIP download does not update the checkout. Refresh after manual Git edits.
 - **Content blocked or comparison offline.** Verify the exact home URLs, HTTPS, key, clock, REST routing and firewall. Check version mismatches, native database upgrade queues, pending Inbox and recovery. Review destination-only changes before resending.
 - **Media collision or upload rejection.** Rename a conflicting source file or pre-stage matching bytes. Split the batch and check web server and PHP request limits.
-- **Unknown PHP or MySQL error.** In Diagnostics enable detailed logging for one hour, reproduce once, record the time, PHP and DB versions, then disable it. The event list retains up to 100 entries. Check external logs for startup failures. Redact secrets and customer information before sharing.
+- **Unknown PHP or MySQL error.** In Advanced → Diagnostics enable detailed logging for one hour, reproduce once, record the time, PHP and DB versions, then disable it. The event list retains up to 100 entries. Check external logs for startup failures. Redact secrets and customer information before sharing.
 
 ## 9. Verify and document each upgrade
 

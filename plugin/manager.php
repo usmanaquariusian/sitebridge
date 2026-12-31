@@ -10,11 +10,25 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '4.1.0';
+const VER = '5.3.0';
+require_once __DIR__.'/copy.php';
+require_once __DIR__.'/replace.php';
+require_once __DIR__.'/pull.php';
+require_once __DIR__.'/workspace.php';
+require_once __DIR__.'/dashboard.php';
+require_once __DIR__.'/software.php';
+require_once __DIR__.'/guide.php';
+
+// Existing direct writes need local permissions, including private files outside wp-content.
+function local_permissions($path,$mode){
+    require_once ABSPATH.'wp-admin/includes/class-wp-filesystem-base.php';
+    require_once ABSPATH.'wp-admin/includes/class-wp-filesystem-direct.php';
+    return $mode>0 && (new \WP_Filesystem_Direct(null))->chmod($path,$mode);
+}
 
 class Notice extends \RuntimeException {}
 function check($ok,$message) {
-    if (!$ok) throw new Notice($message);
+    if (!$ok) throw new Notice(esc_html($message));
 }
 function site() { return untrailingslashit(home_url()); }
 function json($value) { return json_encode($value,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR); }
@@ -86,7 +100,7 @@ function pair() {
 function identity() { return bin2hex(sodium_crypto_sign_publickey(pair())); }
 function target() {
     $url=opt('target','');
-    check(str_starts_with($url,'https://') && wp_http_validate_url($url) && $url!==site(),'Save a different public HTTPS destination in Connections.');
+    check(str_starts_with($url,'https://') && wp_http_validate_url($url) && $url!==site(),'Save a different public HTTPS destination in Settings → Standard.');
     return $url;
 }
 
@@ -116,10 +130,9 @@ function schema_map(){
     $tables=[];
     $like=$wpdb->esc_like($wpdb->prefix).'%';
     foreach([
-        'columns'=>'SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE %s ORDER BY TABLE_NAME,ORDINAL_POSITION',
-        'indexes'=>'SELECT TABLE_NAME,INDEX_NAME,NON_UNIQUE,COLUMN_NAME,SUB_PART,INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE %s ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX'
-    ] as $kind=>$sql){
-        $rows=$wpdb->get_results($wpdb->prepare($sql,$like),ARRAY_N);
+        'columns'=>$wpdb->get_results($wpdb->prepare('SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE %s ORDER BY TABLE_NAME,ORDINAL_POSITION',$like),ARRAY_N),
+        'indexes'=>$wpdb->get_results($wpdb->prepare('SELECT TABLE_NAME,INDEX_NAME,NON_UNIQUE,COLUMN_NAME,SUB_PART,INDEX_TYPE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE %s ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX',$like),ARRAY_N)
+    ] as $kind=>$rows){
         check($rows && !$wpdb->last_error,'Cannot read MySQL table metadata. Check database access.');
         foreach($rows as $row){
             $name=substr(array_shift($row),strlen($wpdb->prefix));
@@ -177,7 +190,7 @@ function plan($a,$b){
     foreach($diff['plugins'] as $name=>[$left,$right]){
         if(in_array($name,apply_filters('sitebridge_environment_plugins',[],$name,$left,$right),true) ||
             (!str_ends_with($left,' · active') && !str_ends_with($right,' · active')))$review[]='Review environment or inactive plugin '.$name.'.';
-        else $blocks[]='Match versions and activation for '.$name.'. Use the plugin push below when available.';
+        else $blocks[]='Match versions and activation for '.$name.'. Open Changes → Software.';
     }
     foreach(['Source'=>$a,'Destination'=>$b] as $label=>$site)foreach($site['issues'] as $issue)$blocks[]=$label.' · '.$issue;
     if($diff['db'])$blocks[]='After plugin deployment, scan again. Complete any remaining native database upgrades before sending content.';
@@ -196,10 +209,14 @@ function pending_plan($d){
     check(isset($d['sourceScan'],$d['destinationScan']) && $d['destinationScan']===digest($here),'The destination environment changed. Discard and preview again.');
     return preflight($d['sourceScan'],$here);
 }
-function probe($url){
+function probe($url,$restore=false){
     check(str_starts_with($url,site().'/'),'Health check requires a same-site URL.');
-    $response=wp_safe_remote_get(add_query_arg('sbd_check',bin2hex(random_bytes(12)),$url),[
-        'timeout'=>15,'redirection'=>0,'limit_response_size'=>4194304,'headers'=>['Cache-Control'=>'no-cache']]);
+    // A cold homepage can spend the first request rebuilding assets. Only retry a timed-out restore GET.
+    foreach($restore?[45,15]:[15] as $timeout){
+        $response=wp_safe_remote_get(add_query_arg('sbd_check',bin2hex(random_bytes(12)),$url),[
+            'timeout'=>$timeout,'redirection'=>0,'limit_response_size'=>4194304,'headers'=>['Cache-Control'=>'no-cache']]);
+        if(!is_wp_error($response) || !preg_match('/cURL error 28\b|timed out/i',$response->get_error_message()))break;
+    }
     // WooCommerce redirects visitors with an empty basket to the cart.
     if(function_exists('wc_get_checkout_url') && $url===wc_get_checkout_url() &&
         wp_remote_retrieve_response_code($response)===302 && wc_get_cart_url()!==$url &&
@@ -207,10 +224,30 @@ function probe($url){
         probe(wc_get_cart_url());
         return;
     }
+    $failure='Public page check failed. ';
+    if(is_wp_error($response)){
+        $reason='WordPress HTTP request failed';
+        if(preg_match('/cURL error (\d{1,3})\b/i',$response->get_error_message(),$match)){
+            $reason='cURL '.$match[1].' · '.match((int)$match[1]){
+                6=>'DNS lookup failed',7=>'connection refused or unreachable',28=>'request timed out',
+                35,51,60,77=>'TLS or certificate validation failed',default=>'transport error'
+            };
+        }elseif($response->get_error_code()==='http_request_rejected')$reason='WordPress blocked the request';
+        throw new Notice(esc_html($failure.$reason.'. Check loopback access from the WordPress host.'));
+    }
+    $status=(int)wp_remote_retrieve_response_code($response);
     $html=wp_remote_retrieve_body($response);
-    check(!is_wp_error($response) && wp_remote_retrieve_response_code($response)===200 &&
-        stripos($html,'</body>')!==false && stripos($html,'wp-die-message')===false,
-        'Public page check failed. Check HTTPS, redirects, server logs and loopback access.');
+    if($status!==200){
+        $detail=match(true){
+            $status>=300 && $status<400=>'Redirect refused. Check the canonical homepage URL.',
+            in_array($status,[401,403],true)=>'Access blocked. Check staging authentication and firewall rules.',
+            $status>=500=>'Check the PHP and web server logs for this request.',
+            default=>'Expected a successful homepage response.'
+        };
+        throw new Notice(esc_html($failure.'HTTP '.$status.'. '.$detail));
+    }
+    check(stripos($html,'wp-die-message')===false,$failure.'HTTP 200 with a WordPress error page.');
+    check(stripos($html,'</body>')!==false,$failure.'HTTP 200 without a closing body tag. Received '.strlen($html).' bytes.');
 }
 function health_pages($entries){
     $urls=[site().'/'];
@@ -224,7 +261,7 @@ function health_pages($entries){
 
 function report_plan($p){
     foreach(['blocks'=>'error','review'=>'warning'] as $key=>$style)if($p[$key]){
-        echo '<div class="notice inline notice-'.$style.'"><p><strong>'.($key==='blocks'?'Content transfer blocked':'Review before approval').'</strong></p>';
+        echo '<div class="notice inline notice-'.esc_attr($style).'"><p><strong>'.($key==='blocks'?'Content transfer blocked':'Review before approval').'</strong></p>';
         foreach($p[$key] as $message)echo '<p>'.esc_html($message).'</p>';
         echo '</div>';
     }
@@ -313,48 +350,56 @@ function gh_jwt(){
     sodium_memzero($pem);
     return $body.'.'.gh_b64($signature);
 }
-function gh_manifest(){
+function gh_manifest($readonly=false){
     gh_ready();
     $state=bin2hex(random_bytes(32));
     $name='SiteBridge-'.substr($state,0,10);
     $manifest=['name'=>$name,'url'=>site().'/','public'=>false,'redirect_url'=>admin_url('index.php'),
-        'setup_url'=>admin_url_for('github'),
-        'default_permissions'=>['contents'=>'write','actions'=>'read','metadata'=>'read']];
-    set_transient('sbd_gh_'.get_current_user_id().'_'.hash('sha256',$state),digest([site(),wp_get_session_token()]),15*MINUTE_IN_SECONDS);
+        'setup_url'=>admin_url_for('gitsettings'),
+        'default_permissions'=>['contents'=>$readonly?'read':'write','actions'=>'read','metadata'=>'read']];
+    set_transient('sbd_gh_'.get_current_user_id().'_'.hash('sha256',$state),digest([site(),wp_get_session_token(),$readonly]),15*MINUTE_IN_SECONDS);
     echo '<form action="'.esc_url('https://github.com/settings/apps/new?state='.$state).'" method="post" target="_self">
         <input type="hidden" name="manifest" value="'.esc_attr(json($manifest)).'">
-        <button class="button button-primary">Connect GitHub</button></form>';
+        <button class="button button-primary">'.($readonly?'Connect production · read only':(guide_profile()?'Connect GitHub for '.esc_html(guide_profile()['role']):'Connect local or staging')).'</button></form>';
 }
 function gh_convert($state,$code){
     gh_ready();
     check(!opt('gh_app') && preg_match('/^[a-f0-9]{64}$/D',$state) && preg_match('/^[a-zA-Z0-9_-]{8,256}$/D',$code),'Invalid GitHub authorization. Start again.');
     $slot='sbd_gh_'.get_current_user_id().'_'.hash('sha256',$state);
-    check(hash_equals(digest([site(),wp_get_session_token()]),(string)get_transient($slot)) && delete_transient($slot),'This link expired or belongs to another session.');
+    $stored=(string)get_transient($slot);
+    $readonly=hash_equals(digest([site(),wp_get_session_token(),true]),$stored);
+    check(!guide_profile() || $readonly===(guide_profile()['role']==='production'),'Review GitHub access after changing the site role.');
+    check(($readonly || hash_equals(digest([site(),wp_get_session_token(),false]),$stored)) && delete_transient($slot),'This link expired or belongs to another session.');
     $data=gh_request('POST','/app-manifests/'.$code.'/conversions');
     check(!empty($data['id']) && preg_match('/^[a-z0-9-]+$/D',$data['slug']??'') && !empty($data['pem']) &&
-        empty($data['public']) && ($data['permissions']['contents']??'')==='write' &&
+        empty($data['public']) && ($data['permissions']['contents']??'')===($readonly?'read':'write') &&
         ($data['permissions']['actions']??'')==='read' && !array_diff(array_keys($data['permissions']),['actions','contents','metadata']),
         'Unexpected app permissions. Check your app on GitHub and try again.');
     check(openssl_pkey_get_private($data['pem'])!==false,'GitHub returned an invalid key.');
-    save('gh_app',['id'=>(int)$data['id'],'site'=>site(),'slug'=>$data['slug'],'cipher'=>gh_wrap($data['pem'])]);
+    save('gh_app',['readonly'=>$readonly,'id'=>(int)$data['id'],'site'=>site(),'slug'=>$data['slug'],'cipher'=>gh_wrap($data['pem'])]);
     event('GitHub App registered. Select a single repository on GitHub.');
     return 'https://github.com/apps/'.$data['slug'].'/installations/new';
 }
 add_action('admin_init',static function(){
     global $pagenow;
-    if($pagenow!=='index.php' || !isset($_GET['state'],$_GET['code']) || !is_string($_GET['state']) ||
-        !preg_match('/^[a-f0-9]{64}$/D',$_GET['state']) || !gh_allowed() ||
-        !get_transient('sbd_gh_'.get_current_user_id().'_'.hash('sha256',$_GET['state'])))return;
+    if($pagenow!=='index.php' || !isset($_GET['state'],$_GET['code']) || !is_string($_GET['state']) || !is_string($_GET['code']))return;
+    $state=sanitize_text_field(wp_unslash($_GET['state']));
+    $code=sanitize_text_field(wp_unslash($_GET['code']));
+    if(
+        !preg_match('/^[a-f0-9]{64}$/D',$state) || !gh_allowed() ||
+        !get_transient('sbd_gh_'.get_current_user_id().'_'.hash('sha256',$state)))return;
     nocache_headers();header('Referrer-Policy: no-referrer');
     try{
-        $install=lock_call(static fn()=>gh_convert($_GET['state'],(string)$_GET['code']));
-        wp_redirect($install,303);exit;
+        $install=lock_call(static fn()=>gh_convert($state,$code));
+        add_filter('allowed_redirect_hosts',static function($hosts){$hosts[]='github.com';return $hosts;});
+        wp_safe_redirect($install,303);exit;
     }catch(\Throwable $e){
         set_transient('sbd_flash_'.get_current_user_id(),[problem($e),true],120);
-        wp_safe_redirect(admin_url_for('github'));exit;
+        wp_safe_redirect(admin_url_for('gitsettings'));exit;
     }
 });
 function gh_token($installation,$repo=0,$write=false,$setup=false){
+    check(!$write || empty(opt('gh_app')['readonly']),'This app has read-only access.');
     $body=['permissions'=>['contents'=>$write?'write':'read','actions'=>'read']];
     if($setup)$body['permissions']['workflows']='write';
     if($repo)$body['repository_ids']=[(int)$repo];
@@ -375,8 +420,10 @@ function gh_discover(){
 }
 
 function gh_config(){
+    $m=manual_config();
+    if($m)return $m['role']==='production' || $m['target']!==opt('target','') ? [] : $m;
     $c=opt('gh_config');
-    return $c && $c['site']===site() && $c['target']===opt('target','') ? $c : [];
+    return $c && opt('gh_app') && $c['site']===site() && $c['target']===opt('target','') ? $c : [];
 }
 function gh_api($c,$token,$method,$path,$data=null){
     return gh_request($method,'/repos/'.$c['name'].$path,$token,$data);
@@ -386,15 +433,20 @@ function gh_oid($id){
     return $id;
 }
 function gh_tip($c,$token,$branch){
+    $branch=sb_branch($c,$branch);
     $ref=gh_api($c,$token,'GET','/git/ref/heads/'.rawurlencode($branch));
     check(($ref['ref']??'')==='refs/heads/'.$branch,'Select an existing release branch.');
     return gh_oid($ref['object']['sha']??null);
 }
 function gh_run($c,$token,$branch,$sha){
-    $r=gh_api($c,$token,'GET','/actions/workflows/'.rawurlencode($c[$branch.'_workflow']).'/runs?branch='.$branch.'&event=push&head_sha='.$sha.'&per_page=1');
+    if(isset($c['role'])){
+        $verified=$branch==='staging' && $c['role']==='staging' && ($c['head']??null)===$sha;
+        return ['status'=>$verified?'success':'Review on receiver','url'=>'https://github.com/'.$c['name'].'/commit/'.$sha];
+    }
+    $r=gh_api($c,$token,'GET','/actions/workflows/'.rawurlencode($c[$branch.'_workflow']).'/runs?branch='.sb_branch($c,$branch).'&event=push&head_sha='.$sha.'&per_page=1');
     $run=$r['workflow_runs'][0]??[];
     if(!$run)return ['status'=>'No matching push run','url'=>'https://github.com/'.$c['name'].'/actions'];
-    check(($run['head_sha']??null)===$sha && ($run['head_branch']??null)===$branch,'Wrong workflow run.');
+    check(($run['head_sha']??null)===$sha && ($run['head_branch']??null)===sb_branch($c,$branch),'Wrong workflow run.');
     return ['status'=>$run['conclusion']??$run['status'],'url'=>'https://github.com/'.$c['name'].'/actions/runs/'.(int)$run['id']];
 }
 function gh_index($c,$token,$oid){
@@ -465,19 +517,22 @@ function gh_receipt($c,$old,$base,$new,$label,$count){
 }
 function gh_commit($c,$token,$head,$base,$tree,$label,$count){
     check($tree!==$base,'No code changes to deploy.');
-    $created=gh_api($c,$token,'POST','/git/commits',['message'=>'SiteBridge '.$label.' · '.$count.' files','tree'=>$tree,'parents'=>[$head]]);
+    $created=gh_api($c,$token,'POST','/git/commits',['message'=>'SiteBridge '.esc_html($label).' · '.$count.' files','tree'=>$tree,'parents'=>[$head]]);
     $new=gh_oid($created['sha']??null);
     check(gh_tip($c,$token,$c['stage'])===$head,'Branch changed during review. Scan again.');
-    $ref=gh_api($c,$token,'PATCH','/git/refs/heads/'.$c['stage'],['sha'=>$new,'force'=>false]);
+    $ref=gh_api($c,$token,'PATCH','/git/refs/heads/'.sb_branch($c,$c['stage']),['sha'=>$new,'force'=>false]);
     check(($ref['object']['sha']??null)===$new,'Verify the branch on GitHub before retrying.');
     gh_receipt($c,$head,$base,$new,$label,$count);
+    if(isset($c['role']))return 'Pushed '.substr($new,0,10).'. Open GitHub on the receiving site to review and pull.';
     return 'Submitted '.substr($new,0,10).' to '.$c['stage'].'. Check Actions for the deployment result.';
 }
 
-function workflow_plan($r,$stage){
+function workflow_plan($r,$stage,$branch=null){
     check(in_array($stage,['staging','production'],true),'Choose a release branch.');
     $token=gh_token($r['installation'],$r['repo']);
-    $head=gh_tip($r,$token,$stage);
+    $branch=$branch??$stage;
+    check(preg_match('/^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/D',$branch),'Choose an existing release branch.');
+    $head=gh_tip($r,$token,$branch);
     [$tree,$files,$existing]=gh_index($r,$token,$head);
     check(!in_array('.github/workflows/'.$stage.'.yml',$existing,true),'This workflow already exists. Review it in GitHub and connect it in the GitHub tab.');
     check($files && count($files)<=400 && !array_diff_key($files,gh_sources()),'Track only existing supported active theme and must-use plugin files under wp-content. For more than 400 files use a custom workflow.');
@@ -490,7 +545,7 @@ function workflow_plan($r,$stage){
 name: SiteBridge __ENV__
 on:
   push:
-    branches: [__ENV__]
+    branches: ['__BRANCH__']
 permissions:
   contents: read
 concurrency:
@@ -533,13 +588,13 @@ __FILES__
           ssh -T -i "$key" -p "${PORT:-22}" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" -- "$REMOTE" sitebridge < "$RUNNER_TEMP/release.tar"
 
 YAML;
-    $yaml=str_replace(['__ENV__','__FILES__'],[$stage,"            '".implode("'\n            '",$paths)."'"],$template);
-    return compact('r','stage','head','tree','paths','yaml');
+    $yaml=str_replace(['__ENV__','__FILES__','__BRANCH__'],[$stage,"            '".implode("'\n            '",$paths)."'",$branch],$template);
+    return compact('r','stage','branch','head','tree','paths','yaml');
 }
 function workflow_propose($input){
     check(!empty($input['confirm']),'Review the generated workflow first.');
     $r=gh_discover();
-    $p=workflow_plan($r,$input['stage']??'');
+    $p=workflow_plan($r,$input['stage']??'',$input['branch']??null);
     check(hash_equals(digest($p),$input['ticket']??''),'Repository or files changed. Review again.');
     $stage=$p['stage'];
     $branch='sitebridge-setup-'.$stage.'-'.substr(digest($p),0,10);
@@ -547,17 +602,24 @@ function workflow_propose($input){
     $tree=gh_api($r,$token,'POST','/git/trees',['base_tree'=>$p['tree'],'tree'=>[['path'=>'.github/workflows/'.$stage.'.yml','type'=>'blob','mode'=>'100644','content'=>$p['yaml']]]]);
     $commit=gh_api($r,$token,'POST','/git/commits',['tree'=>gh_oid($tree['sha']??''),'parents'=>[$p['head']],'message'=>'Review SiteBridge workflow for '.$stage]);
     $sha=gh_oid($commit['sha']??'');
-    check(gh_tip($r,$token,$stage)===$p['head'],'Release branch changed. Review again.');
+    check(gh_tip($r,$token,$p['branch'])===$p['head'],'Release branch changed. Review again.');
     $ref=gh_api($r,$token,'POST','/git/refs',['ref'=>'refs/heads/'.$branch,'sha'=>$sha]);
     check(($ref['object']['sha']??null)===$sha,'Confirm the new branch on GitHub.');
-    save('gh_proposal',['repo'=>$r['name'],'branch'=>$branch,'stage'=>$stage]);
+    save('gh_proposal',['repo'=>$r['name'],'branch'=>$branch,'stage'=>$p['branch']]);
     event('Prepared workflow on '.$branch);
     return 'Review the new setup branch on GitHub. Remove Workflows write access after setup.';
 }
 function setup_page(){
-    box('1 · Prepare your sites','Start with matching WordPress installations, plugins, theme files and media. Back up the database and files. For Docker, mount the WordPress directory persistently and configure the receiver on the host.');
-    echo '<p>Install SiteBridge on each site. For content, pair the source URL and public key with the HTTPS destination first. For code, create a staging branch from your reviewed code and later a production branch. Keep only managed files under wp-content in Git.</p>
-    <a class="button" href="'.esc_url(admin_url_for('connections')).'">Pair WordPress sites</a> <a class="button" href="'.esc_url(admin_url_for('github')).'">Authorize GitHub</a></section>';
+    $scan=sb_scan();
+    sb_cards($scan);
+    if(gh_config()){
+        $c=gh_config();
+        box('Automatic code delivery',$c['name'].' → '.sb_branch($c,$c['stage']).' · '.$c[$c['stage'].'_workflow']);
+        echo '<p>Push reviewed code from Changes → GitHub. Actions runs the workflow on the selected branch. Check its result before sending content. Plugin version requests require approval on the receiver.</p>';
+        sb_link('github','Review changes',true);
+        echo '<a class="button" href="'.esc_url('https://github.com/'.$c['name'].'/actions').'">View Actions</a></section>';
+        return;
+    }
     box('2 · Configure the server once','Use the Linux recovery kit or your hosting provider’s deployment system. The generated workflow requires the kit’s restricted SSH receiver, an exact file list, external backups and health checks.');
     echo '<p>In GitHub, protect the matching environment and limit it to its branch. Require approval for production. Set SITEBRIDGE_KEY, SITEBRIDGE_TARGET, SITEBRIDGE_KNOWN_HOSTS and optionally SITEBRIDGE_PORT there. Never enter SSH secrets here.</p></section>';
     box('3 · Generate a GitHub Actions workflow','Skip this if you already have a deployment workflow. Install your private GitHub App on one repository first. Previewing reads the selected branch.');
@@ -567,59 +629,48 @@ function setup_page(){
             $r=gh_discover();
             $proposal=opt('gh_proposal');
             if(($proposal['repo']??'')===$r['name'])echo '<p><a class="button button-primary" href="'.esc_url('https://github.com/'.$r['name'].'/compare/'.$proposal['stage'].'...'.$proposal['branch'].'?expand=1').'">Review setup branch on GitHub</a></p>';
-            foreach(['staging','production'] as $stage)echo '<a class="button" href="'.esc_url(add_query_arg('preview',$stage,admin_url_for('setup'))).'">Preview '.esc_html($stage).'.yml</a> ';
+            foreach(['staging'=>'staging','production'=>'main'] as $stage=>$default){
+                echo '<form method="get" action="'.esc_url(admin_url('admin.php')).'"><input type="hidden" name="page" value="'.esc_attr(PAGE).'"><input type="hidden" name="tab" value="setup"><input type="hidden" name="preview" value="'.esc_attr($stage).'"><label>'.esc_html(ucfirst($stage)).' branch <input required name="branch" value="'.esc_attr($default).'" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,62}"></label> <button class="button">Preview '.esc_html($stage).'.yml</button></form>';
+            }
             if(isset($_GET['preview'])){
-                $p=workflow_plan($r,sanitize_key($_GET['preview']));
-                echo '<h3>'.esc_html($r['name'].' / '.$p['stage'].' · '.substr($p['head'],0,10)).'</h3><p>Copy this list into the receiver configuration under files.</p><pre>'.esc_html(json($p['paths'])).'</pre><p>Review or copy .github/workflows/'.esc_html($p['stage']).'.yml</p><textarea readonly rows="12" class="large-text code" aria-label="Generated workflow">'.esc_textarea($p['yaml']).'</textarea>';
+                $p=workflow_plan($r,sanitize_key(wp_unslash($_GET['preview'])),isset($_GET['branch'])?sanitize_text_field(wp_unslash($_GET['branch'])):null);
+                echo '<h3>'.esc_html($r['name'].' / '.$p['branch'].' · '.substr($p['head'],0,10)).'</h3><p>Copy this list into the receiver configuration under files.</p><pre>'.esc_html(json($p['paths'])).'</pre><p>Review or copy .github/workflows/'.esc_html($p['stage']).'.yml</p><textarea readonly rows="12" class="large-text code" aria-label="Generated workflow">'.esc_textarea($p['yaml']).'</textarea>';
                 echo '<p>For automatic creation, temporarily enable Workflows read and write in <a href="'.esc_url('https://github.com/settings/apps/'.opt('gh_app')['slug'].'/permissions').'">GitHub App permissions</a> and approve the installation update. This gives the app power to change workflows. Remove this permission afterwards. Alternatively copy the YAML into GitHub yourself.</p>';
                 form('gh_propose','setup',digest($p));
-                echo '<input type="hidden" name="stage" value="'.esc_attr($p['stage']).'"><label><input type="checkbox" required name="confirm" value="1"> Create a separate setup branch. Existing CI may run on new branches.</label><br>';
+                echo '<input type="hidden" name="branch" value="'.esc_attr($p['branch']).'"><input type="hidden" name="stage" value="'.esc_attr($p['stage']).'"><label><input type="checkbox" required name="confirm" value="1"> Create a separate setup branch. Existing CI may run on new branches.</label><br>';
                 submit('Create workflow for review');
             }
-        }else echo '<a class="button button-primary" href="'.esc_url(admin_url_for('github')).'">Connect GitHub</a>';
+        }else echo '<a class="button button-primary" href="'.esc_url(admin_url_for('gitsettings')).'">Connect GitHub</a>';
     }catch(\Throwable $e){echo '<p>'.esc_html($e instanceof Notice?$e->getMessage():problem($e)).'</p>';}
     echo '</section>';
     box('4 · Test on staging','Merging the reviewed workflow into the release branch can deploy it immediately. Ensure the workflow is registered on the default branch too. Connect the repository in GitHub, then test a small change and verify the Actions run and the site.');
-    echo '<p>For production, repeat from staging with a separate app and environment. Promote only after the staging run succeeds. Approve content separately in each receiving Inbox. Use History on the sender for code and on the receiver for content.</p></section>';
-}
-function release_dashboard($target,$pending,$counts,$warning){
-    $c=gh_allowed()?gh_config():[];
-    $label=$c?ucfirst($c['stage']):'';
-    $link=static function($tab,$text,$icon,$primary=false,$hash=''){
-        echo '<a class="button '.($primary?'button-primary':'').'" href="'.esc_url(admin_url_for($tab).$hash).'"><span aria-hidden="true" class="dashicons dashicons-'.$icon.'"></span>'.esc_html($text).'</a> ';
-    };
-    echo '<div class="sb-grid"><section><small>01 &nbsp; / &nbsp; CODE</small><h2>'.esc_html($c?'Push to '.$label:'Set up code releases').'</h2><p>'.esc_html($c?$c['name'].' · '.$c['stage']:'Connect a repository and its deployment workflow.').'</p>';
-    if($c)$link('overview','Review code','upload',true,'#sb-code');
-    else $link('setup','Start setup','admin-settings',true);
-    echo '</section><section><small>02 &nbsp; / &nbsp; CONTENT</small><h2>'.esc_html($pending?'Incoming release':($target?($warning?'Check connection':(int)($counts['changes']??0).' changes'):'WordPress records')).'</h2><p>Send selected pages and posts for approval. Orders and customers stay put.</p>';
-    if($pending)$link('inbox','Review incoming','download',true);
-    elseif($target)$link('changes','Review & send','database',true);
-    else $link('connections','Pair sites','admin-links');
-    echo '</section><section><small>03 &nbsp; / &nbsp; RECOVERY</small><h2>Roll back</h2><p>Restore code here on the sender or approved content on the receiving site.</p>';
-    $link('history','Rollback history','undo');
-    echo '</section></div><div class="sb-tools">';
-    $link('overview','Refresh status','update');
-    $link('setup','Setup guide','welcome-learn-more');
-    echo '<span>Deploy code first. Verify the site before sending content.</span></div><div id="sb-code"></div>';
+    echo '<p>For production, repeat from staging with a separate app and environment. Promote only after the staging run succeeds. Approve content separately in each receiving Notifications tab. Use Rollback on the sender for code and on the receiver for content.</p></section>';
 }
 function gh_execute($input){
     gh_ready();
     $action=$input['do'];
-    if($action==='gh_propose')return workflow_propose($input);
+    if($action==='gh_propose'){
+        check(!manual_config(),'Keep automatic workflows separate from manual pulls.');
+        return workflow_propose($input);
+    }
     if($action==='gh_disconnect'){
+        check(!opt('pull_journal'),'Finish recovery before disconnecting.');
         check(!empty($input['confirm']),'Confirm disconnection.');
+        forget('manual');forget('pull_backup');
         forget('gh_config');forget('gh_app');
         event('Local GitHub authorization removed.');
         return 'Local key removed. Uninstall or delete the app in GitHub to revoke access there.';
     }
     if($action==='gh_pair'){
+        check(empty(opt('gh_app')['readonly']) && !manual_config(),'Use a sender app and disconnect manual mode before enabling automatic delivery.');
         $r=gh_discover();
         check(hash_equals(digest($r),$input['ticket']??'') && !empty($input['confirm']),'Repository selection changed or was not confirmed.');
         $stage=$input['stage']??'';
         check(in_array($stage,['staging','production'],true),'Choose a release destination.');
+        check(!guide_profile() || guide_profile()['role']===($stage==='staging'?'local':'staging'),'Select the outgoing destination for your setup role.');
         $cfg=runner();
         check(!$cfg || $cfg['stage']===$stage,'This server is configured for a different deployment stage.');
-        $c=$r+['site'=>site(),'target'=>opt('target',''),'stage'=>$stage];
+        $c=$r+['site'=>site(),'target'=>opt('target',''),'stage'=>$stage,'branches'=>sb_branches($input)];
         $token=gh_token($c['installation'],$c['repo']);
         foreach(array_unique(['staging',$stage]) as $branch){
             $workflow=trim($input[$branch.'_workflow']??'');
@@ -631,9 +682,10 @@ function gh_execute($input){
         }
         save('gh_config',$c);
         event('Connected GitHub repository '.$r['name'].' · '.$stage);
-        return 'Connected to '.$c['name'].' on '.$stage.'. Open Overview to review code changes.';
+        return 'Connected to '.$c['name'].' on '.sb_branch($c,$stage).'. Open Changes → GitHub to review code changes.';
     }
     $c=gh_config();
+    check(!opt('pull_journal'),'Finish recovery first.');
     check($c && !empty($input['confirm']),'Review the destination and confirm the release.');
     check(!runner() || !busy(runner()),'Wait for your pending deployment.');
     if($action!=='gh_rollback'){
@@ -659,6 +711,7 @@ function gh_execute($input){
     check($p['changed'] && !$p['missing'] && !$p['different'],'Resolve missing files or staging drift before deploying.');
     if($c['stage']==='production'){
         check(($input['production']??'')==='production','Type production to promote these files.');
+        if(isset($c['role']))probe(site().'/');
         check(gh_run($c,$token,'staging',$p['source'])['status']==='success','The exact staging commit needs a successful workflow run.');
     }
     $paths=gh_sources();
@@ -681,16 +734,16 @@ function gh_execute($input){
 function gh_panel($historyOnly=false){
     $c=gh_config();
     if(!$c || !gh_allowed())return;
-    $label=ucfirst($c['stage']);
-    box('GitHub · '.$c['name'].' / '.$c['stage']);
+    $label=sb_branch($c,$c['stage']);
+    box('GitHub · '.$c['name'].' / '.$label);
     try{
         $token=gh_token($c['installation'],$c['repo']);
         $p=gh_preview($c,$token);
         $run=gh_run($c,$token,$c['stage'],$p['head']);
-        echo '<p><code>'.esc_html(substr($p['head'],0,10)).'</code> · <a href="'.esc_url($run['url']).'" target="_blank" rel="noopener">Actions · '.esc_html($run['status']).'</a></p>';
+        echo '<p><code>'.esc_html(substr($p['head'],0,10)).'</code> · <a href="'.esc_url($run['url']).'" target="_blank" rel="noopener"> '.esc_html((isset($c['role'])?'Commit · ':'Actions · ').$run['status']).'</a></p>';
         $last=opt('gh_history')[0]??null;
         if(!$historyOnly){
-            echo '<p><a class="button" href="'.esc_url('https://github.com/'.$c['name'].'/archive/'.$p['head'].'.zip').'"><span class="dashicons dashicons-download" aria-hidden="true"></span> Pull ZIP from GitHub</a> Downloads this commit for review. Local files and data stay unchanged.</p>';
+            echo '<p><a class="button" href="'.esc_url('https://github.com/'.$c['name'].'/archive/'.$p['head'].'.zip').'"><span class="dashicons dashicons-download" aria-hidden="true"></span> Download ZIP</a> Downloads this commit for review. Local files and data stay unchanged.</p>';
             $blocked=$p['missing'] || $p['different'];
             if($p['missing'])echo '<p>Review missing or unsupported tracked files before deploying. '.esc_html(implode(', ',array_slice($p['missing'],0,10))).'</p>';
             if($p['different'])echo '<p>Staging differs from GitHub. '.esc_html(implode(', ',$p['different'])).'</p>';
@@ -707,14 +760,15 @@ function gh_panel($historyOnly=false){
             }
             if(!$c['private'])echo '<p><strong>Public repository. Pushed code will be visible to everyone.</strong></p>';
             if(!$blocked && $p['changed']){
-                form('gh_push','overview',digest([$c,$p]));
+                form('gh_push','github',digest([$c,$p]));
                 if($c['stage']==='production')echo '<p><label>Type production to confirm promotion <input type="text" required pattern="production" name="production"></label></p>';
-                echo '<label><input type="checkbox" required name="confirm" value="1"> I reviewed these files and approve the '.$c['stage'].' branch update.</label><br>';
+                echo '<label><input type="checkbox" required name="confirm" value="1"> I reviewed these files and approve the '.esc_html($label).' branch update.</label><br>';
                 submit('Push to '.$label);
             }else echo '<button class="button" disabled>Push to '.esc_html($label).'</button> '.($blocked?'Resolve the issues above first.':'No changes to deploy.');
         }
         if($last && $last['origin']===digest($c) && $last['new']===$p['head'] && $last['label']!=='Rollback'){
-            echo '<details class="sb-undo"><summary>Roll back code to '.esc_html(substr($last['old'],0,10)).'</summary>';
+            if($last['label']==='Plugin version')echo '<p>Reverting Git changes only the branch record. Decline any pending request in Notifications or restore the installed plugin on the receiver.</p>';
+            echo '<details class="sb-undo"><summary>Roll back Git to '.esc_html(substr($last['old'],0,10)).'</summary>';
             form('gh_rollback','history',digest($last));
             echo '<p><label><input type="checkbox" required name="confirm" value="1"> Create a new commit restoring the previous Git tree. Database records stay unchanged.</label></p>';
             submit('Roll back '.$label.' code',false,false);
@@ -725,84 +779,66 @@ function gh_panel($historyOnly=false){
     echo '</section>';
 }
 function gh_page(){
-    box('GitHub connection','Each sending site uses its own private GitHub App. Authorize local for staging and authorize staging separately for production.');
+    box('GitHub connection',opt('gh_app')?'GitHub App authorized on this site.':'Authorize a private GitHub App on each site. Choose one website repository.');
     try{
         gh_ready();
         $app=opt('gh_app');
         if(!$app){
             echo '<p>1. Create a private GitHub App using your GitHub account. This sends your site and admin callback URLs to GitHub.</p>
-            <p>2. Install it on <strong>Only select repositories</strong> and select one repository. The app requests Contents read and write, Actions read and repository metadata.</p>
-            <p>3. Open Setup to generate a workflow or return here to connect your existing workflow. Keep deployment secrets in the GitHub environment.</p>';
-            gh_manifest();
+            <p>2. Install it on <strong>Only select repositories</strong> and select one repository. Local and staging request Contents read/write. Production only needs read access. Both read Actions and repository metadata.</p>
+            <p>3. Return here and select Local, Staging or Production. Only Advanced needs a delivery workflow.</p>';
+            $role=guide_profile()['role']??'';
+            if($role){
+                echo '<p>Setup role: <strong>'.esc_html(ucfirst($role)).'</strong></p>';
+                gh_manifest($role==='production');
+                sb_link('guide','Review setup');
+            }else{
+                gh_manifest();
+                gh_manifest(true);
+            }
         }else{
+            echo '<details '.(!gh_config() && !manual_config()?'open':'').'><summary>Manage GitHub access</summary>';
             echo '<p><a href="'.esc_url('https://github.com/apps/'.$app['slug'].'/installations/new').'">Install on one repository</a> · <a href="https://github.com/settings/installations">Manage GitHub access</a></p>';
-            form('gh_disconnect','github');
+            form('gh_disconnect','gitsettings');
             echo '<label><input type="checkbox" name="confirm" value="1" required> Remove the stored key and connection from this site.</label> ';
             submit('Disconnect',false,false);
-            echo '</section>';
-            box('Release destination');
-            echo '<p><a class="button" href="'.esc_url(admin_url_for('setup')).'">Generate missing workflows</a></p>';
-            $r=gh_discover();
-            $c=gh_config();
+            echo '</details></section>';
+            if(manual_config()){
+                echo '<p>Connected as <strong>'.esc_html(manual_config()['role']).'</strong> · '.esc_html(manual_config()['name'].' · '.sb_branch(manual_config(),'staging').' → '.sb_branch(manual_config(),'production')).'. Disconnect to change the role. Disconnecting removes the pull restore point.</p>';
+                if(!gh_config() && manual_config()['role']!=='production')echo '<p>Your content destination changed. Reconfirm the site role after disconnecting, before your next push.</p>';
+                return;
+            }
+            if(gh_config()){
+                $c=gh_config();
+                box('Advanced CI/CD connected',$c['name'].' · '.sb_branch($c,$c['stage']).' · '.$c[$c['stage'].'_workflow']);
+                sb_link('github','Review push');sb_link('setup','Workflow details');
+                echo '</section><section><details><summary>Change branches or workflow</summary>';
+                $r=gh_discover();
+            }else{
+                $c=[];
+                $r=gh_discover();
+                if((guide_profile()['method']??'')!=='auto')manual_form($r);
+                if(!empty($app['readonly']))return;
+                echo '<section><details '.((guide_profile()['method']??'')==='auto'?'open':'').'><summary>Advanced · Automatic delivery through Actions</summary>';
+            }
             echo '<h3>'.esc_html($r['name']).' · '.($r['private']?'Private':'Public').'</h3>';
-            if($c)echo '<p>Connected to <b>'.esc_html($c['stage']).'</b>. <a href="'.esc_url(admin_url_for('overview')).'">View deployments</a></p>';
-            form('gh_pair','github',digest($r));
-            echo '<p><label>Sending from <select name="stage"><option value="staging">Local → staging</option><option value="production" '.selected($c['stage']??'','production',false).'>Staging → production</option></select></label></p>';
-            foreach(['staging','production'] as $stage)echo '<p><label>'.ucfirst($stage).' workflow filename'.($stage==='production'?' (for production only)':'').'<br><input type="text" name="'.$stage.'_workflow" value="'.esc_attr($c[$stage.'_workflow']??$stage.'.yml').'"></label></p>';
+            if($c)echo '<p>Connected to <b>'.esc_html(sb_branch($c,$c['stage'])).'</b>. <a href="'.esc_url(admin_url_for('overview')).'">View deployments</a></p>';
+            form('gh_pair','gitsettings',digest($r));
+            echo '<p><label>Sending from <select name="stage">';
+            foreach(['local'=>['staging','Local → staging'],'staging'=>['production','Staging → production']] as $role=>[$stage,$label]){
+                if(guide_profile() && guide_profile()['role']!==$role)continue;
+                echo '<option value="'.esc_attr($stage).'" '.selected($c['stage']??'',$stage,false).'>'.esc_html($label).'</option>';
+            }
+            echo '</select></label></p>';
+            sb_branch_inputs($c);
+            foreach(['staging','production'] as $stage)echo '<p><label>'.esc_html(ucfirst($stage)).' workflow filename'.($stage==='production'?' (for production only)':'').'<br><input type="text" name="'.esc_attr($stage).'_workflow" value="'.esc_attr($c[$stage.'_workflow']??$stage.'.yml').'"></label></p>';
             echo '<p>Use protected staging and production branches with separate deployment workflows. Production requires a successful staging run. Check that the destination has external backups and a health check.</p>
             <label><input type="checkbox" name="confirm" required value="1"> I verified this repository and release destination.</label><br>';
-            submit('Connect repository');
+            submit($c?'Save delivery settings':'Connect repository');
+            echo '</details>';
         }
     }catch(\Throwable $e){echo '<p>'.esc_html($e instanceof Notice?$e->getMessage():problem($e)).'</p>';}
     echo '</section>';
-}
-
-function overview($target,$pending,$counts,$warning){
-    if(opt('recovery')){
-        box('Resolve the interrupted release first','Open History and Diagnostics on this site. Further incoming changes are paused.');
-        echo '</section>';
-    }
-    if($pending){
-        box('Incoming release','Check the source and every proposed change before approval.');
-        echo '<a class="button button-primary" href="'.esc_url(admin_url_for('inbox')).'">Review Inbox</a></section>';
-    }
-    if(!$target){
-        box('Receiving site','Review incoming releases in Inbox. Use History to reverse the last approved content deployment.');
-        echo '<a class="button" href="'.esc_url(admin_url_for('history')).'">Restore content</a></section>';
-        box('Content destination · Disconnected','Use Connections for signed WordPress content transfers. GitHub code releases are configured separately.');
-        echo '</section>';return;
-    }
-    try {
-        $here=inventory();
-        $reply=send('scan',[]);
-        $there=$reply['inventory'];
-        $p=plan($here,$there);
-        if($reply['recovery'])array_unshift($p['blocks'],'Resolve the interrupted release in destination History.');
-        if($reply['pending'])$p['blocks'][]='Review or discard the queued release in the destination Inbox.';
-        if($warning)$p['blocks'][]=$warning;
-        box('Next step',$p['blocks'][0]??($p['review']?'Review the differences below before sending content.':($counts['changes']?'Open Changes and preview a batch.':'No supported content changes detected.')));
-        echo '<p><b>'.(int)$counts['changes'].' content changes · '.(int)$counts['waiting'].' awaiting approval</b></p>';
-        echo '<a class="button" href="'.esc_url(admin_url_for('overview')).'">Scan again</a> <a class="button" href="'.esc_url(admin_url_for('changes')).'">View changes</a></section>';
-        echo '<details><summary>Deployment order and recovery</summary>';
-        box('Deployment order');
-        echo '<ol><li>Back up destination files and database. Confirm you can restore them outside WordPress.</li>
-        <li>Deploy custom code through Git and wait for the health check. Match required core, theme and plugin versions using their installers.</li>
-        <li>Complete native database upgrades. Review schema and settings differences, then scan again.</li>
-        <li>Preview selected content, send it and approve it in the destination Inbox.</li>
-        <li>Verify storefront, checkout and edited pages. Use History to restore the last content release if needed.</li></ol></section>';
-        echo '</details>';
-        box('Environment comparison',count($here['code']).' code files · '.count($here['plugins']).' installed plugins · '.count($here['schema']).' tables · '.count($here['settings']).' settings on the source');
-        report_plan($p);
-        if(!array_filter($p['diff']) && !$p['blocks'])echo '<p>All scanned components match.</p>';
-        echo '<p>File fingerprints compare deployed bytes with local files. Check Git for commit and push status. Table checks cover columns and indexes. Settings and schema comparisons are read-only.</p></section>';
-        box('Installed plugins');
-        echo '<table class="widefat striped"><thead><tr><th>Plugin</th><th>Source</th><th>Destination</th></tr></thead><tbody>';
-        foreach($here['plugins']+$there['plugins'] as $file=>$unused)echo '<tr><td>'.esc_html($file).'</td><td>'.esc_html($here['plugins'][$file]??'Missing').'</td><td>'.esc_html($there['plugins'][$file]??'Missing').'</td></tr>';
-        echo '</tbody></table></section>';
-    }catch(\Throwable $e){
-        box('Scan incomplete','Check the connection and install the same SiteBridge version on both sites. '.problem($e));
-        echo '</section>';
-    }
 }
 
 function safe_recovery($backup){
@@ -838,7 +874,7 @@ function envelope($action,$data) {
             $item['meta']=array_intersect_key($item['meta'],['_elementor_template_type'=>1]);
         }
         unset($item,$data['package']['uploads']);
-    } elseif (!in_array($action,['scan','status'],true)) {
+    } elseif (in_array($action,['submit','file'],true)) {
         // Keep internal development addresses out of portable content.
         $origin=site();
         $uploads=$data['package']['uploads'];
@@ -866,8 +902,8 @@ function send($action,$data) {
     $code=wp_remote_retrieve_response_code($result);
     $value=json_decode(wp_remote_retrieve_body($result),true);
     if ($code!==200 || !isset($value['ok'])) {
-        $reason=match($code){409=>'Open Overview and re-scan. Check destination Diagnostics for conflicts or pending updates.',401,403=>'Check trusted source, public key and server clocks.',413=>'Reduce media size or check the server request limit.',404=>'Check the destination URL and plugin activation.',default=>'Check destination diagnostics and pending changes.'};
-        throw new Notice("Destination returned HTTP $code. $reason");
+        $reason=match($code){409=>'Refresh Home. Check destination Diagnostics for conflicts or pending updates.',401,403=>'Check trusted source, public key and server clocks.',413=>'Reduce media size or check the server request limit.',404=>'Check the destination URL and plugin activation.',default=>'Check destination diagnostics and pending changes.'};
+        throw new Notice(esc_html("Destination returned HTTP $code. $reason"));
     }
     if($action==='preview')$value['state']['environment']=$value['environment'];
     return $value;
@@ -1111,6 +1147,7 @@ function accept_message($req,$offline) {
             $seen[$msg['nonce']]=time();
             save($bucket,$seen);
             $data=$msg['data'];
+            if(!$offline && $msg['action']==='software')return sb_receive_offer($data);
             if (!$offline && $msg['action']==='status')return comparison_status($data['items']??null);
             if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)opt('recovery')];
             check(!opt('recovery'),'Resolve recovery in History first.');
@@ -1190,8 +1227,8 @@ function import_media($pkg) {
             check($fp,'Cannot create upload.');
             $written=fwrite($fp,$bytes);
             fclose($fp);
-            if ($written!==strlen($bytes)) {unlink($path); throw new Notice('Incomplete file write.');}
-            check(chmod($path,0644) && hash_file('sha256',$path)===$a['hash'],'Verify upload permissions and content.');
+            if ($written!==strlen($bytes)) {wp_delete_file($path); throw new Notice('Incomplete file write.');}
+            check(local_permissions($path,0644) && hash_file('sha256',$path)===$a['hash'],'Verify upload permissions and content.');
         }
         if ($a['id'] && !$id) {
             check(current_user_can('upload_files') && !str_ends_with(strtolower($path),'.svg'),'Register this attachment in the media library first.');
@@ -1203,10 +1240,10 @@ function import_media($pkg) {
     }
     return $map;
 }
-function translate($value,$from,$uploads,$map) {
+function translate_content($value,$from,$uploads,$map) {
     if (is_array($value)) {
         if (isset($value['url'],$value['id']) && is_numeric($value['id']) && isset($map[$value['id']])) $value['id']=$map[$value['id']];
-        foreach ($value as $key=>$item) $value[$key]=translate($item,$from,$uploads,$map);
+        foreach ($value as $key=>$item) $value[$key]=translate_content($item,$from,$uploads,$map);
     } elseif (is_string($value)) {
         $value=str_replace(trailingslashit($uploads),trailingslashit(wp_get_upload_dir()['baseurl']),$value);
         $value=str_replace(trailingslashit($from),trailingslashit(site()),$value);
@@ -1219,10 +1256,10 @@ function translate($value,$from,$uploads,$map) {
 function adjusted($r,$pkg,$from,$map) {
     if ($pkg['uploads']==='{{sitebridge_uploads}}') $from='{{sitebridge_home}}';
     $raw=$r['meta']['_elementor_data']??'';
-    $r=translate($r,$from,$pkg['uploads'],$map);
+    $r=translate_content($r,$from,$pkg['uploads'],$map);
     if ($raw!=='') {
         $raw=str_replace('\/','/',$raw);
-        $raw=translate($raw,$from,$pkg['uploads'],$map);
+        $raw=translate_content($raw,$from,$pkg['uploads'],$map);
         $tree=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
         if (array_filter($map,static fn($v,$k)=>$v!==$k,ARRAY_FILTER_USE_BOTH)) {
             $nodes=json_decode($raw,false,512,JSON_THROW_ON_ERROR);
@@ -1344,12 +1381,25 @@ function apply_release($ticket,$reviewed=false) {
 function operation($input) {
     $action=$input['do']??'';
     $slot='review_'.get_current_user_id();
+    if($action==='guide_save')return guide_save($input);
+    if(in_array($action,['pair_request','pair_decide'],true))return sb_pair_action($input);
+    if(in_array($action,['software_send','software_receive','software_undo'],true))return sb_software_action($input);
+    if($action==='manual_pair')return manual_pair($input);
+    if($action==='refresh_software'){
+        gh_ready();
+        delete_site_transient('update_plugins');wp_update_plugins();
+        return 'WordPress checked for available plugin releases.';
+    }
+    if(in_array($action,['pull_apply','pull_undo'],true))return pull_execute($input);
+    if($action==='site_undo')return replace_undo($input);
+    if($action==='copy_restore')return copy_restore($input);
     if(str_starts_with($action,'gh_'))return gh_execute($input);
 
     if ($action==='target') {
         $url=untrailingslashit(trim($input['target']));
         $parts=wp_parse_url($url);
         check($url==='' || (str_starts_with($url,'https://') && !isset($parts['user']) && !isset($parts['query']) && !isset($parts['fragment']) && wp_http_validate_url($url) && $url!==site()),'Use a different public HTTPS WordPress home URL.');
+        if(!$url)forget('requested');
         save('target',$url);
         forget($slot);
         return 'Destination saved.';
@@ -1364,7 +1414,7 @@ function operation($input) {
         return 'Trusted source saved.';
     }
     if ($action==='revoke') {
-        forget('trust');forget('pending');event('Source revoked.');
+        forget('offers');forget('trust');forget('pending');event('Source revoked.');
         return 'Incoming transfers disabled.';
     }
     if ($action==='upload') {
@@ -1431,7 +1481,7 @@ function operation($input) {
         safe_recovery($backup); forget('recovery'); event('Recovered interrupted deployment.');
         return 'Recovered the saved content.';
     }
-    check(!opt('recovery'),'Resolve the interrupted deployment in History first.');
+    check(!opt('recovery'),'Resolve the interrupted deployment in Rollback first.');
     if ($action==='apply') {
         apply_release($input['ticket'],!empty($input['reviewed']));
         return 'Release applied. Check the updated pages and publish any new drafts.';
@@ -1445,13 +1495,23 @@ function operation($input) {
     }
     throw new Notice('Invalid action.');
 }
-function admin_url_for($tab) { return admin_url('tools.php?page='.PAGE.'&tab='.$tab); }
+add_action('admin_init',static function(){
+    if(($GLOBALS['pagenow']??'')==='tools.php' && ($_GET['page']??'')===PAGE && admin_ok()){
+        $url=admin_url_for(sanitize_key(wp_unslash($_GET['tab']??'overview')));
+        if(($_GET['restore']??'')==='replace')$url=add_query_arg('restore','replace',$url);
+        wp_safe_redirect($url);exit;
+    }
+});
+function admin_url_for($tab) { return admin_url('admin.php?page='.PAGE.'&tab='.$tab); }
 add_action('admin_post_sbd_manage',static function(){
     if (!admin_ok())wp_die('Access denied.',403);
     check_admin_referer('sbd_manage');
     diagnostics();
     $input=wp_unslash($_POST);
     $tab=sanitize_key($input['tab']??'send');
+    if(($input['do']??'')==='copy_download'){
+        try{copy_download($input);}catch(\Throwable $e){wp_die(esc_html(problem($e)));}
+    }
     if(isset($input['download'])) {
         try {
             $pkg=build(array_values(array_unique(array_map('absint',$input['ids']??[]))));
@@ -1468,6 +1528,7 @@ add_action('admin_post_sbd_manage',static function(){
             nocache_headers();
             header('Content-Type: application/octet-stream');
             header('Content-Disposition: attachment; filename="sitebridge-'.gmdate('Ymd-His').'.sbd"');
+            // The attachment signature covers the exact bytes. HTML escaping would invalidate it.
             echo $sig."\n".$body;exit;
         } catch(\Throwable $e){wp_die(esc_html(problem($e)));}
     }
@@ -1479,16 +1540,31 @@ add_action('admin_post_sbd_manage',static function(){
         $error=false;
     } catch(\Throwable $e){$msg=problem($e);$error=true;}
     while(ob_get_level()>$level)ob_end_clean();
+    if(!$error && in_array($input['do']??'',['copy_restore','site_undo'],true))wp_die(esc_html($msg).' <a href="'.esc_url(wp_login_url()).'">Sign in</a>','Site restored',['response'=>200]);
     set_transient('sbd_flash_'.get_current_user_id(),[$msg,$error],120);
-    wp_safe_redirect(admin_url_for($tab));exit;
+    $redirect=admin_url_for($tab);
+    if($tab==='copy' && ($input['method']??'')==='replace')$redirect=add_query_arg('restore','replace',$redirect);
+    wp_safe_redirect($redirect);exit;
+});
+add_filter('submenu_file',static function($selected){
+    if(($_GET['page']??'')!==PAGE)return $selected;
+    foreach(sb_navigation() as $key=>$item)if(in_array($_GET['tab']??'overview',$item[1],true))
+        return $key==='overview'?PAGE:'admin.php?page='.PAGE.'&tab='.$key;
+    return $selected;
 });
 add_action('admin_menu',static function(){
-    if(admin_ok())add_management_page('Deployment Manager','Deployment Manager','manage_options',PAGE,__NAMESPACE__.'\\screen');
+    if(!admin_ok())return;
+    $notifications=count(sb_invites())+count(sb_offers())+(int)((opt('pending')['expires']??0)>time());
+    $label='SiteBridge'.($notifications?' <span class="awaiting-mod">'.$notifications.'</span>':'');
+    add_menu_page('SiteBridge',$label,'manage_options',PAGE,__NAMESPACE__.'\\screen','dashicons-randomize',81);
+    add_submenu_page(PAGE,'SiteBridge','Home','manage_options',PAGE,__NAMESPACE__.'\\screen');
+    foreach(sb_navigation() as $key=>$entry)if($key!=='overview')
+        add_submenu_page(PAGE,$entry[0],$entry[0],'manage_options','admin.php?page='.PAGE.'&tab='.$key);
 });
 function form($action,$tab,$ticket='') {
     echo '<form method="post" enctype="multipart/form-data" action="'.esc_url(admin_url('admin-post.php')).'">';
     wp_nonce_field('sbd_manage');
-    foreach(['action'=>'sbd_manage','do'=>$action,'tab'=>$tab,'ticket'=>$ticket] as $name=>$value)echo '<input type="hidden" name="'.$name.'" value="'.esc_attr($value).'">';
+    foreach(['action'=>'sbd_manage','do'=>$action,'tab'=>$tab,'ticket'=>$ticket] as $name=>$value)echo '<input type="hidden" name="'.esc_attr($name).'" value="'.esc_attr($value).'">';
 }
 function submit($text,$confirm=false,$primary=true) {
     if ($confirm)echo '<p><label><input type="checkbox" name="confirm" value="1" required> I reviewed the changes and authorize this update to '.esc_html(site()).'.</label></p>';
@@ -1502,20 +1578,34 @@ function screen(){
     if(!admin_ok())wp_die('Access denied.',403);
     diagnostics();
     global $wpdb;
-    $tabs=['overview'=>'Overview','setup'=>'Setup','github'=>'GitHub','changes'=>'Changes','send'=>'All content','waiting'=>'Awaiting approval','inbox'=>'Inbox','history'=>'History','connections'=>'Connections','log'=>'Diagnostics'];
-    $tab=sanitize_key($_GET['tab']??'overview');
-    if(!isset($tabs[$tab]))$tab='changes';
+    $tabs=['guide'=>'Setup guide','copy'=>'Import site','export'=>'Export site','checks'=>'Environment','overview'=>'Home','setup'=>'CI/CD','github'=>'GitHub','changes'=>'Summary','content'=>'Content','plugins'=>'Software','database'=>'Database','send'=>'All content','waiting'=>'Sent','inbox'=>'Notifications','history'=>'Rollback','connections'=>'Standard','gitsettings'=>'GitHub','log'=>'Diagnostics'];
+    $tab=sanitize_key(wp_unslash($_GET['tab']??'overview'));
+    if(!isset($tabs[$tab]))$tab='overview';
     $pending=opt('pending');
-    if ($pending)$tabs['inbox'].=' (1)';
-    $target=opt('target','');
-    $trust=opt('trust');
-    $catalog=[];$warning='';
-    $counts=[];
-    if($target && in_array($tab,['overview','changes','send','waiting'],true)) {
-        [$catalog,$counts,$warning]=change_list($target);
-        foreach($counts as $key=>$total)$tabs[$key].=' ('.$total.')';
+    if(($pending['expires']??0)<time())$pending=[];
+    $target=opt('target','');$trust=opt('trust');
+    $catalog=$counts=[];$warning='';
+    $scan=['diff'=>array_fill_keys(['core','plugins','db','settings','schema','code'],[]),'updates'=>[],'connected'=>false,'error'=>''];
+    if(in_array($tab,['overview','guide','checks','setup','changes','plugins','database','content','send','waiting','connections','github'],true)){
+        $scan=sb_scan();
+        if($target && in_array($tab,['overview','content','changes','send','waiting'],true)){
+            [$catalog,$counts,$warning]=change_list($target);
+            set_transient('sbd_counts_'.get_current_user_id(),[site(),$target,$counts],120);
+        }else{
+            $recent=get_transient('sbd_counts_'.get_current_user_id());
+            if($recent && $recent[0]===site() && $recent[1]===$target)$counts=$recent[2];
+        }
     }
-    echo '<div class="wrap sbd"><h1>Deployment Manager</h1><style>
+    if(in_array($tab,['overview','changes','inbox'],true)){
+        $scan['branch']=sb_branch_status();
+    }
+    $badges=sb_totals($scan)+['content'=>$counts['changes']??0,'waiting'=>$counts['waiting']??0,'send'=>$counts['send']??0];
+    $badges['changes']=$badges['plugins']+$badges['database']+$badges['github']+$badges['content'];
+    $badgeKey='sbd_badges_'.get_current_user_id();
+    if(in_array($tab,['overview','changes'],true))set_transient($badgeKey,$badges['changes'],120);
+    elseif(!in_array($tab,['checks','setup','plugins','database','content','send','waiting','connections','github'],true))$badges['changes']=(int)get_transient($badgeKey);
+    $badges['inbox']=(int)!empty($scan['branch']['incoming'])+count(sb_invites())+count(sb_offers())+(int)(bool)$pending;
+    echo '<div class="wrap sbd"><h1 class="screen-reader-text">SiteBridge</h1><style>
     .sbd{max-width:1080px}.sbd header{margin:18px 0;background:#142c3d;color:#fff;padding:24px;border-radius:10px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;overflow-wrap:anywhere}.sbd header small{display:block;color:#9dded2;letter-spacing:1.4px;margin-bottom:9px}.sbd header b{font-size:16px}
     .sbd section{background:white;border:1px solid #dce1e5;border-radius:9px;padding:22px;margin:16px 0;overflow-wrap:anywhere}.sbd section h2{margin:0 0 14px;font-size:17px}.sbd nav{display:flex;flex-wrap:wrap;gap:18px;border-bottom:1px solid #ccd4da}.sbd nav a{padding:10px 0;text-decoration:none;font-weight:600;color:#475866}.sbd nav a.active{color:#006c62;border-bottom:3px solid #087c70}.sbd code{overflow-wrap:anywhere}.sbd .button-primary{background:#006c62;border-color:#006c62}.sbd .list{max-height:420px;overflow:auto;margin:16px 0}.sbd td,.sbd th{overflow-wrap:anywhere}.sbd .button{margin-top:10px}.sbd input[type=text],.sbd input[type=url]{max-width:100%;width:660px}.sbd summary{cursor:pointer;padding:10px 0}.sbd pre{white-space:pre-wrap;max-height:300px;overflow:auto}
 .sbd{max-width:1180px;--ink:#142c3d;--green:#006c62;color:var(--ink)}
@@ -1535,37 +1625,36 @@ function screen(){
 .sbd #sb-code{scroll-margin-top:60px}.sbd .sb-grid .button{margin-top:0}
 .sbd table{table-layout:fixed}.sbd .list table{table-layout:auto}
 @media(max-width:600px){.sbd section,.sbd header{padding:15px}.sbd nav a{padding:8px}.sbd section{overflow:auto}}</style>';
-    echo '<header><div><small>CURRENT WORDPRESS SITE</small><b>'.esc_html(site()).'</b></div><div><small>CONTENT DESTINATION</small><b>'.esc_html($target?:'Not connected').'</b></div></header><nav>';
-    foreach($tabs as $key=>$title) echo '<a class="'.($key===$tab?'active':'').'" href="'.esc_url(admin_url_for($key)).'">'.esc_html($title).'</a>';
-    echo '</nav>';
+    workspace_nav($tab,$tabs,$badges);
     $flash='sbd_flash_'.get_current_user_id();
     if($f=get_transient($flash)){delete_transient($flash);echo '<div class="notice inline notice-'.($f[1]?'error':'success').'"><p>'.esc_html($f[0]).'</p></div>';}
-    if($tab==='setup')setup_page();
-    elseif($tab==='overview'){
-        release_dashboard($target,$pending,$counts,$warning);
-        if(gh_config())gh_panel();
-        else echo '<p><a class="button button-primary" href="'.esc_url(admin_url_for('github')).'">Connect GitHub</a></p>';
-        overview($target,$pending,$counts,$warning);
-    }elseif($tab==='github')gh_page();
-    elseif ($tab==='connections') {
-        box('1 · Send from this site','On the destination, enter this site address and public key under Trusted source. Verify both before trusting. Never share WordPress salts or private credentials.');
-        try { echo '<p><code>'.esc_html(site()).'</code></p><p><code>'.esc_html(identity()).'</code></p>'; }
-        catch(\Throwable $e){echo esc_html(problem($e));}
-        form('target',$tab);
-        echo '<label>Destination home URL<br><input type="url" name="target" placeholder="https://staging.example.com" value="'.esc_attr($target).'"></label><br>';
-        submit('Save destination');echo '</section>';
-        box('2 · Trusted source','Only trust administrators who can publish unrestricted HTML. A signed transfer enters your inbox for approval. Changing the source discards pending content.');
-        if ($trust) {
-            echo '<p>Receiving from <strong>'.esc_html($trust['from']).'</strong></p><code>'.esc_html($trust['key']).'</code>';
-            form('revoke',$tab);submit('Disconnect source',false,false);
-        } elseif (!is_ssl())echo '<p>Receiving is disabled on HTTP. Use HTTPS for destination sites.</p>';
-        else {
-            form('trust',$tab);
-            echo '<p><label>Source home URL<br><input type="url" name="source" required></label></p><label>Source public key<br><input type="text" name="key" pattern="[a-f0-9]{64}" required></label><br>';
-            submit('Trust this source');
-        }
-        echo '</section>';
-    } elseif (in_array($tab,['changes','send','waiting'],true)) {
+    if($tab==='guide')guide_screen($scan);
+    elseif($tab==='setup'){
+        if(manual_config()){sb_cards($scan);box('Manual pulls enabled','To enable automatic delivery, change the delivery method in GitHub settings first.');sb_link('gitsettings','GitHub settings');echo '</section>';}
+        else setup_page();
+    }
+    elseif($tab==='copy')copy_page();
+    elseif($tab==='export')sb_export_page();
+    elseif($tab==='overview')sb_home($scan,$counts,$pending,$warning);
+    elseif($tab==='changes'){
+        sb_changes($scan,$counts);
+        sb_branch_notice($scan);
+        sb_software($scan);
+        if($counts['changes']??0)sb_link('content','Review content',true);
+        if($warning)echo '<p>'.esc_html($warning).'</p>';
+    }
+    elseif($tab==='plugins')sb_software($scan);
+    elseif(in_array($tab,['checks','database'],true))sb_environment($scan,$tab);
+    elseif($tab==='connections')sb_settings($scan);
+    elseif($tab==='gitsettings')gh_page();
+    elseif($tab==='github'){
+        if(!opt('pull_journal'))pull_panel(manual_config());
+        else echo '<p>Resolve the interrupted pull in Rollback first.</p>';
+        if(gh_config() && !opt('pull_journal'))gh_panel();
+        if(!gh_config() && !manual_config())sb_link('gitsettings','Configure GitHub',true);
+        if($scan['updates'] || sb_offers())sb_software($scan);
+    }
+    elseif(in_array($tab,['content','send','waiting'],true)){
         if($warning)echo '<div class="notice inline notice-warning"><p>'.esc_html($warning).'</p></div>';
         $review=opt('review_'.get_current_user_id());
         if ($tab!=='waiting' && $review && $review['expires']>=time() && $review['url']===$target) {
@@ -1578,23 +1667,23 @@ function screen(){
             else {form('send',$tab,$review['ticket']);submit('Push content to '.ucfirst(gh_config()['stage']??runner()['stage']??'destination').' for approval');}
             echo '</section>';
         }
-        box(match($tab){'changes'=>'Changes to deploy','waiting'=>'Awaiting approval',default=>'All content'},
+        box(match($tab){'content'=>'Content to deploy','waiting'=>'Awaiting approval',default=>'All content'},
             match($tab){
-                'changes'=>'New and modified local content appears here when you open this tab. Select up to 20 items. Only supported text, featured images, Elementor layouts and page settings are compared.',
+                'content'=>'New and modified local content appears here when you open this tab. Select up to 20 items. Only supported text, featured images, Elementor layouts and page settings are compared.',
                 'waiting'=>'These versions are already in the destination Inbox. Approve or discard them there.',
                 default=>'All supported posts, pages, existing products and Elementor templates. Destination differences alone do not count as local edits.'
             });
-        $visible=array_filter($catalog,static fn($item)=>$tab==='send'||$item['group']===$tab);
+        $visible=array_filter($catalog,static fn($item)=>$tab==='send'||$item['group']===($tab==='content'?'changes':$tab));
         if (!$target) echo '<a href="'.esc_url(admin_url_for('connections')).'">Connect a destination first</a>';
         elseif (!$visible) {
-            echo '<p>'.($tab==='waiting'?($warning?'Approval status unavailable.':'No releases awaiting approval.'):($tab==='changes'?'No local changes to deploy.':'No eligible content found.')).'</p>';
+            echo '<p>'.($tab==='waiting'?($warning?'Approval status unavailable.':'No releases awaiting approval.'):($tab==='content'?'No changed pages or posts. Check Software for plugin updates.':'No eligible content found.')).'</p>';
             echo '<a class="button" href="'.esc_url(admin_url_for($tab)).'">Refresh</a>';
         } elseif ($tab==='waiting') {
             foreach($visible as $item)echo '<p><strong>'.esc_html($item['title']).'</strong> · '.esc_html($item['type']).'</p>';
-            echo '<a class="button" href="'.esc_url($target.'/wp-admin/tools.php?page='.PAGE.'&tab=inbox').'">Open destination Inbox</a>';
+            echo '<a class="button" href="'.esc_url($target.'/wp-admin/admin.php?page='.PAGE.'&tab=inbox').'">Open destination Inbox</a>';
         } else {
             form('preview',$tab);
-            echo '<div id="sbd-picker" data-limit="'.MAX_ITEMS.'" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            echo '<div id="sbd-picker" data-limit="'.(int)(MAX_ITEMS).'" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
                 <input type="search" placeholder="Filter by title, type or state" aria-label="Filter content">
                 <a href="'.esc_url(admin_url_for($tab)).'">Refresh</a>
                 <button type="button" class="button" data-pick style="margin:0">Select 20</button>
@@ -1605,7 +1694,7 @@ function screen(){
             echo '<div class="list"><table class="widefat striped"><thead><tr><th>Title</th><th>Type</th><th>Status and fields</th><th>Last edited locally</th></tr></thead><tbody>';
             foreach($visible as $id=>$item){
                 $note=$item['reason']?'<br><small>'.esc_html($item['reason']).'</small>':'';
-                echo '<tr><td><label><input type="checkbox" name="ids[]" value="'.(int)$id.'"> '.esc_html($item['title']).'</label></td><td>'.esc_html($item['type']).'</td><td><strong>'.esc_html($item['state']).'</strong>'.$note.'</td><td>'.esc_html($item['date']).'</td></tr>';
+                echo '<tr><td><label><input type="checkbox" name="ids[]" value="'.(int)$id.'"> '.esc_html($item['title']).'</label></td><td>'.esc_html($item['type']).'</td><td><strong>'.esc_html($item['state']).'</strong>'.wp_kses_post($note).'</td><td>'.esc_html($item['date']).'</td></tr>';
             }
             echo '</tbody></table></div>';
             echo <<<'HTML'
@@ -1665,7 +1754,8 @@ HTML;
         }
         echo '</section>';
     } elseif ($tab==='inbox') {
-        box('Incoming release',$pending?'Review every change. Content can include embedded scripts and forms. New files remain in Media after rollback.':'No changes waiting for review.');
+        sb_requests();sb_offer_cards();sb_branch_notice($scan);
+        box('Content inbox',$pending?'Review every change. Content can include embedded scripts and forms. New files remain in Media after rollback.':'No content awaiting review.');
         if ($trust && (!$pending || $pending['expires']<time())) {
             form('upload',$tab);
             echo '<input type="file" name="release" required accept=".sbd"> ';
@@ -1681,13 +1771,13 @@ HTML;
                 foreach($pending['package']['rows'] as $i=>$r) {
                     $id=$pending['state']['items'][$i]['id'];
                     $was=$id?record($id):[];
-                    echo '<details><summary><strong>'.esc_html(ref($r)).'</strong> · '.($id?'Update #'.$id:'New draft').'</summary>';
+                    echo '<details><summary><strong>'.esc_html(ref($r)).'</strong> · '.($id?'Update #'.(int)$id:'New draft').'</summary>';
                     foreach(['title','excerpt','content','meta'] as $k) {
                         if (($was[$k]??null)===$r[$k])continue;
                         echo '<h4>'.esc_html(ucfirst($k)).'</h4>';
                         foreach(['Current'=>$was[$k]??null,'Incoming'=>$r[$k]] as $label=>$value){
                             if(is_array($value)&&!empty($value['_elementor_data']))$value['_elementor_data']=json_decode($value['_elementor_data']);
-                            echo '<b>'.$label.'</b><pre>'.esc_html(json_encode($value,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)).'</pre>';
+                            echo '<b>'.esc_html($label).'</b><pre>'.esc_html(json_encode($value,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)).'</pre>';
                         }
                     }
                     echo '</details>';
@@ -1705,6 +1795,7 @@ HTML;
         }
         echo '</section>';
     } elseif ($tab==='history') {
+        sb_site_recovery();sb_plugin_recovery();pull_recovery();
         gh_panel(true);
         if(opt('recovery')){
             box('Interrupted update','Review the diagnostic log first. Recovery checks for newer edits before restoring touched content.');
@@ -1727,5 +1818,5 @@ HTML;
         echo '</tbody></table></div>';
         form('clear',$tab);submit('Clear log',false,false);echo '</section>';
     }
-    echo '<p>SiteBridge 4.0 · Use Git for custom code and native installers for plugin and database upgrades.</p></div>';
+    echo '<p>SiteBridge '.esc_html(VER).' · Review software and database changes before sending content.</p></div>';
 }
