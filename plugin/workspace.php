@@ -90,7 +90,7 @@ function sb_export_page(){
    const name='sitebridge-'+new Date().toISOString().replace(/[-:]/g,'').replace('T','-').slice(0,15)+'.sbc';
    const handle=await window.showSaveFilePicker({suggestedName:name});
    window.addEventListener('beforeunload',guard);
-   const response=await fetch(form.action,{method:'POST',body:data,credentials:'same-origin',redirect:'error'});
+   const response=await fetch(form.getAttribute("action"),{method:'POST',body:data,credentials:'same-origin',redirect:'error'});
    const total=Number(response.headers.get('Content-Length'));
    if(!response.ok || !response.body || !response.headers.get('Content-Type')?.startsWith('application/octet-stream') || !(total>28))
     throw new Error('No valid backup returned. Check your session and server settings.');

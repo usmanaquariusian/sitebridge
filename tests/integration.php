@@ -120,6 +120,7 @@ try{
   foreach(['overview','export','copy','github','history','connections','changes','setup','gitsettings','content','plugins','database','checks','log','inbox'] as $tab){
    $_GET['tab']=$tab;ob_start();D\screen();$view=ob_get_clean();
    expect5(str_contains($view,'SiteBridge'),'screen '.$tab);
+   if(in_array($tab,['overview','export'],true))expect5(str_contains($view,'fetch(form.getAttribute("action"),') && !str_contains($view,'fetch(form.action,'),'admin-post endpoint avoids named input collision');
    if($tab==='overview')expect5(str_contains($view,'Deployment path') && str_contains($view,'Release preview') && str_contains($view,'Deployment timeline') && str_contains($view,'Deployment order') && str_contains($view,'Review rollback options'),'home guidance');
    if($tab==='history')expect5(str_contains($view,'No recovery records yet') && str_contains($view,'host backup'),'recovery guidance');
    if($tab==='export')expect5(str_contains($view,'copy_download') && !str_contains($view,'copy_restore'),'export isolation');

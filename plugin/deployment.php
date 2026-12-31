@@ -148,7 +148,7 @@ function sb_progress_script(){
             }
             timer=setTimeout(poll,900);
             try{
-                const response=await fetch(form.action,{method:"POST",body:data,redirect:"error"});
+                const response=await fetch(form.getAttribute("action"),{method:"POST",body:data,redirect:"error"});
                 const result=await response.json();
                 if(!result.success || !result.data?.redirect)throw Error();
                 const url=new URL(result.data.redirect,location.href);

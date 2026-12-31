@@ -14,7 +14,7 @@ Open work includes migration rehearsal on large sites, simpler hosting setup, me
 
 ### 5.5.0 development build
 
-Home adds a deployment path, scoped preview, content batch selection and a local timeline. See [verification](docs/testing-5.5.0.md).
+Corrected the browser submission URL for progress-enabled operations and streamed backups when WordPress supplies a hidden action field. Home adds a deployment path, scoped preview, content batch selection and a local timeline. See [verification](docs/testing-5.5.0.md).
 
 ### 5.4.0 · 2026-12-31
 

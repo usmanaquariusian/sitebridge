@@ -16,7 +16,7 @@ Home displays the role from the configured repository, saved guide or a local or
 
 ### Track changes and recover
 
-The normal admin POST still works without JavaScript. With JavaScript, supported forms submit once and poll a nonce-protected administrator endpoint for their own phase. Very fast runs may finish between polls. If a host cannot serve concurrent requests, check the timeline after completion. A lost response never triggers an automatic retry.
+The progress and streamed download forms use the admin-post.php URL declared on the form. The hidden WordPress action field selects the handler. The normal admin POST still works without JavaScript. With JavaScript, supported forms submit once and poll a nonce-protected administrator endpoint for their own phase. Very fast runs may finish between polls. If a host cannot serve concurrent requests, check the timeline after completion. A lost response never triggers an automatic retry.
 
 Home lists the five latest operations on this installation. Advanced → Diagnostics lists up to 25. Expand an entry for a local ID, UTC phase times, elapsed seconds, available counts and a suggested next action. A run with no new event for five minutes shows unknown status. Inspect recovery journals and the receiver before retrying. The timeline stores fixed labels, timestamps, counts, random identifiers and hashes. It excludes raw exceptions, payloads and approval tickets. **Clear log and timeline** removes both histories and leaves recovery data intact.
 
