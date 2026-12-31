@@ -30,10 +30,6 @@ function manual_pair($input){
     forget('pull_backup');
     return 'Connected as '.$role.'. Open GitHub to review changes.';
 }
-function manual_config(){
-    $c=opt('manual');
-    return $c && $c['site']===site() && opt('gh_app')?$c:[];
-}
 function pull_local($files){
     $paths=gh_sources();
     check(!array_diff_key($files,$paths),'A managed file is missing. Review file additions or deletions separately.');
@@ -54,13 +50,6 @@ function pull_preview($c,$token){
     $conflicts=array_keys(array_diff_assoc($local,$c['base']));
     $changed=array_keys(array_diff_assoc($files,$local));
     return compact('branch','head','files','local','conflicts','changed');
-}
-function pull_blob($c,$token,$sha){
-    $blob=gh_api($c,$token,'GET','/git/blobs/'.gh_oid($sha));
-    check(($blob['encoding']??'')==='base64','Expected GitHub file content.');
-    $bytes=base64_decode($blob['content']??'',true);
-    check($bytes!==false && strlen($bytes)<=4194304 && !str_contains($bytes,"\0") && preg_match('//u',$bytes) && sha1('blob '.strlen($bytes)."\0".$bytes)===$sha,'Invalid or oversized GitHub content.');
-    return $bytes;
 }
 function pull_swap($path,$expected,$bytes){
     check(!is_link($path) && is_file($path) && wp_is_writable(dirname($path)) && hash_file('sha256',$path)===$expected,'A file changed or is not writable. Refresh before pulling.');
@@ -105,7 +94,7 @@ function pull_execute($input){
     foreach($p['changed'] as $name){
         $path=$paths[$name];
         $old=file_get_contents($path);
-        $bytes=pull_blob($c,$token,$p['files'][$name]);
+        $bytes=sb_read_git_blob($c,$token,$p['files'][$name]);
         check($old!==false && ($size+=max(strlen($old),strlen($bytes)))<=6291456,'Split this release into batches of at most 6 MiB.');
         if(str_ends_with(strtolower($name),'.php')){
             try{token_get_all($bytes,TOKEN_PARSE);}catch(\ParseError $e){throw new Notice(esc_html('PHP syntax error in '.$name.' at line '.$e->getLine().'.'));}
@@ -150,5 +139,34 @@ function pull_panel($c,$compact=false){
             submit('Pull to '.ucfirst($c['role']));
         }
     }catch(\Throwable $e){echo '<p>'.esc_html(problem($e)).'</p>';}
+    echo '</section>';
+}
+
+function manual_form($r){
+    $c=manual_config();
+    box('GitHub · Review before pulling','Use separate staging and production branches for your website. Do not combine manual pulls with automatic delivery to the same site.');
+    echo '<p><b>'.esc_html($r['name']).'</b></p>';
+    if($c)echo '<p>Connected as '.esc_html($c['role']).'.</p>';
+    else{
+        form('manual_pair','gitsettings',digest($r));
+        sb_branch_inputs();
+        echo '<p><label>This site is <select name="role">';
+        foreach(['local'=>'Local · push to staging','staging'=>'Staging · pull and promote','production'=>'Production · pull approved code'] as $role=>$label){
+            if((guide_profile() && guide_profile()['role']!==$role) || (!empty(opt('gh_app')['readonly']) && $role!=='production'))continue;
+            echo '<option value="'.esc_attr($role).'">'.esc_html($label).'</option>';
+        }
+        echo '</select></label></p>
+        <p>Connect receivers while their files still match the chosen branch. Use a private repository containing only managed website code under wp-content.</p>
+        <label><input type="checkbox" required name="confirm" value="1"> I verified the repository, branch protection and site role. No automatic deployment runs on this branch.</label><br>';
+        submit('Connect for manual delivery');
+    }
+    echo '</section>';
+}
+function pull_recovery(){
+    $job=opt('pull_journal')?:opt('pull_backup');
+    if(!$job || !gh_allowed())return;
+    box('Restore pulled files','Undo the most recent pull on this site. Content and GitHub remain unchanged.');
+    form('pull_undo','history',digest($job));
+    submit('Restore previous files',true,false);
     echo '</section>';
 }

@@ -120,9 +120,20 @@ try{
   foreach(['overview','export','copy','github','history','connections','changes','setup','gitsettings','content','plugins','database','checks','log','inbox'] as $tab){
    $_GET['tab']=$tab;ob_start();D\screen();$view=ob_get_clean();
    expect5(str_contains($view,'SiteBridge'),'screen '.$tab);
+   if($tab==='overview')expect5(str_contains($view,'Deployment order') && str_contains($view,'Review rollback options'),'home guidance');
+   if($tab==='history')expect5(str_contains($view,'No recovery records yet') && str_contains($view,'host backup'),'recovery guidance');
    if($tab==='export')expect5(str_contains($view,'copy_download') && !str_contains($view,'copy_restore'),'export isolation');
    if($tab==='copy')expect5(!str_contains($view,'copy_download') && str_contains($view,'copy_restore'),'import isolation');
    if(getenv('SB_TEST_VIEWS') && in_array($tab,['copy','overview','github']))file_put_contents(sys_get_temp_dir().'/sbd5-'.$tab.'.html',preg_replace('/[a-f0-9]{64}/','samplekey',$view));
+  }
+  ob_start();
+  D\sb_order(['connected'=>true,'blocks'=>['Native upgrade required'],'diff'=>array_fill_keys(['plugins','core','db','schema','settings','code'],[])],['changes'=>1]);
+  $order=ob_get_clean();
+  expect5(str_contains($order,'Blocked') && str_contains($order,'Native upgrade required'),'deployment order');
+  if(!D\MANUAL_DELIVERY){
+    expect5(!function_exists('SiteBridge\\Deploy\\pull_execute'),'manual code omitted');
+    foreach(['manual_pair','pull_apply','pull_undo'] as $op)blocked5(fn()=>D\operation(['do'=>$op]),'unavailable');
+    echo "Directory edition delivery guards passed\n";
   }
   echo "screens ok\n";
  }elseif($mode==='large' && getenv('SB_LARGE_TEST')==='1'){
@@ -224,6 +235,8 @@ try{
   file_put_contents($root.'/uploads/orig.sha',hash('sha256',$before));
   expect5(file_get_contents($css)==='generated CSS','generated CSS overwritten');
   file_put_contents($css,'regenerated after restore');
+  ob_start();D\sb_recovery_guide(true);$summary=ob_get_clean();
+  expect5(str_contains($summary,'Whole website') && str_contains($summary,'newer orders'),'site restore scope');
   echo "populated site replacement verified\n";
  }elseif($mode==='undo'){
   $undo=['address'=>$url,'phrase'=>'ROLL BACK','ticket'=>D\digest(D\opt('site_backup')),'confirm'=>1];
@@ -273,7 +286,7 @@ try{
   expect5(filesize($root.'/uploads/test.jpg')===1300000,'media');
   blocked5(fn()=>D\copy_fresh(),'clean installation');
   echo "database, files, URLs and identity OK\n";
- if(getenv('SB_MIGRATION_ONLY'))exit(0);
+ if(!D\MANUAL_DELIVERY || getenv('SB_MIGRATION_ONLY')){echo "Finished $mode\n";exit(0);}
  $original=file_get_contents($style);
  $remote=$original;
  $readOnly=false;
@@ -357,4 +370,5 @@ try{
  }
 
  }
+ echo "Finished $mode\n";
 }catch(Throwable $e){echo get_class($e).' '.$e->getMessage().' '.$e->getFile().' '.$e->getLine()."\n".$e->getTraceAsString()."\n";exit(1);}

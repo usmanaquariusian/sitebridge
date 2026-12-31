@@ -116,7 +116,7 @@ function sb_branch_status(){
     if(!$c || !gh_allowed())return [];
     try{
         $token=gh_token($c['installation'],$c['repo']);
-        if(isset($c['role']) && $c['role']!=='local'){
+        if(MANUAL_DELIVERY && isset($c['role']) && $c['role']!=='local'){
             $p=pull_preview($c,$token);
             return ['incoming'=>$p['head']!==$c['head'],'count'=>count($p['changed']),'branch'=>sb_branch($c,$p['branch'])];
         }
@@ -177,18 +177,70 @@ function sb_settings($scan){
     }else echo '<p>Incoming connection requests appear under Notifications. Approval requires HTTPS.</p>';
     echo '</section>';
 }
+function sb_recovery_guide($detail=false){
+    $items=[];
+    $manual=opt('pull_journal')?:opt('pull_backup');
+    $plugin=opt('plugin_journal')?:opt('plugin_backup');
+    $website=opt('replace_pending')?:opt('site_backup');
+    $history=opt('history');
+    $interrupted=opt('replace_pending') || opt('pull_journal') || opt('plugin_journal') || opt('recovery');
+    if($website)$items['Whole website']='Restores earlier tables and overwritten files. Back up newer orders and users before continuing.';
+    if($plugin)$items['Plugin files']='Check that the temporary backup still exists. Database migrations need separate recovery.';
+    if($manual)$items['Pulled files']=MANUAL_DELIVERY?'Restores files here only. The branch stays unchanged.':'Use the original edition for this recovery. Keep your existing connection.';
+    if(opt('recovery') || $history)$items['Content']=opt('recovery')?'Inspect interrupted edits before recovering.':'Restore the newest release first. Later edits can prevent recovery. Uploaded files remain.';
+    $c=gh_config();
+    if($c && (opt('gh_history')[0]['origin']??'')===digest($c))$items['GitHub commit']='A reversal creates a new commit and can start a deployment. Verify the branch head first.';
+    $heading=$interrupted?'Recovery needed':($items?'Recovery records':'No recovery records yet');
+    echo '<section class="sb-recovery"><h2>'.esc_html($heading).'</h2>';
+    if(!$items)echo '<p>Keep a separate file and database backup. Recovery options appear here after supported changes.</p>';
+    elseif(!$detail)echo '<p>'.esc_html(implode(' · ',array_keys($items))).'. Review availability before relying on a restore point.</p>';
+    else{
+        echo '<p>Confirm this site before restoring <strong>'.esc_html(site()).'</strong>. Pause edits and take a current backup.</p><dl>';
+        foreach($items as $type=>$hint)echo '<dt><strong>'.esc_html($type).'</strong></dt><dd>'.esc_html($hint).'</dd>';
+        echo '</dl>';
+    }
+    if($detail){
+        echo '<p>If WordPress cannot open, use your host backup or independent deployment receiver. Verify the homepage and admin login after recovery.</p>';
+        sb_link('log','Open diagnostics');
+    }else sb_link('history','Review rollback options');
+    echo '</section>';
+}
+function sb_order($scan,$counts){
+    $totals=sb_totals($scan);
+    $steps=[
+        ['Code','github',$totals['github'],'Review tracked files and verify delivery.'],
+        ['Software','plugins',$totals['plugins'],'Match active versions on both sites.'],
+        ['Database','database',$totals['database'],'Finish native updates and compare settings.'],
+        ['Content','content',$counts['changes']??null,'Preview selected records before sending.']
+    ];
+    echo '<h2>Deployment order</h2><ol class="sb-grid sb-order">';
+    foreach($steps as $i=>[$label,$tab,$count,$hint]){
+        $unknown=(!$scan['connected'] && !$count) || $count===null || ($tab==='github' && !empty($scan['branch']['error']));
+        $status=$unknown?'Check status':($count?$count.' to review':'No differences');
+        if($tab==='content' && !empty($scan['blocks']))$status='Blocked';
+        echo '<li><a href="'.esc_url(admin_url_for($tab)).'"><strong>'.esc_html(($i+1).' · '.$label).'</strong><span>'.esc_html($status).'</span></a><p>'.esc_html($hint).'</p></li>';
+    }
+    echo '</ol>';
+    if(!empty($scan['blocks'])){
+        echo '<div class="sb-alert"><strong>Before sending content</strong><p>'.esc_html(implode(' ',$scan['blocks'])).'</p>';
+        sb_link('checks','Compare environments');echo '</div>';
+    }
+    if(!empty($scan['branch']['error']))echo '<p>'.esc_html($scan['branch']['error']).'</p>';
+}
 function sb_home($scan,$counts,$pending,$warning){
     $n=sb_totals($scan);$updates=count($scan['updates']);$offers=count(sb_offers());
     $content=$counts['changes']??0;
+    $code=$n['github']>0;
     [$title,$hint,$to,$button]=match(true){
         (bool)(opt('replace_pending')||opt('pull_journal')||opt('recovery')||opt('plugin_journal'))=>['Recovery needed','Resolve the interrupted deployment first.','history','Open rollback'],
         (bool)sb_invites()=>['New connection request','Verify the sending site before approval.','inbox','View notifications'],
+        !empty($scan['branch']['incoming'])=>['Code ready to pull','Check the latest commit on the receiving branch.','github','Review pull'],
+        $code=>['Code differs between sites','Review the GitHub branch before deployment.','github','Review code'],
         $offers>0=>['Plugin update ready','Review the requested version and back up this site before installing.','plugins','Review and pull'],
         $updates>0=>[$updates.' plugin update'.($updates===1?'':'s').' to send',implode(', ',array_map(static fn($file,$v)=>ucfirst(dirname($file)).' '.$v['old'].' → '.$v['new'],array_keys($scan['updates']),array_values($scan['updates']))).' · Update the destination before sending content.','plugins','Review updates'],
         (bool)$scan['error']=>[opt('requested',0)>time()?'Awaiting connection approval':'Destination unavailable',$scan['error'],'connections','Check settings'],
         $pending=>['Content waiting for approval','Review the incoming release.','inbox','View notifications'],
-        !empty($scan['branch']['incoming'])=>['Code ready to pull','Check the latest commit on the receiving branch.','github','Review pull'],
-        $n['github']>0=>['Code differs between sites','Review the GitHub branch before deployment.','github','Review code'],
+        !empty($scan['blocks'])=>['Content transfer blocked',$scan['blocks'][0],'checks','Review blockers'],
         $n['database']>0=>['Database differences to review','Check native upgrade markers, settings and schema.','database','Review differences'],
         $content>0=>[$content.' content changes','Select pages and posts for approval.','content','Review content'],
         guide_new()=>['Welcome to SiteBridge','Choose this site’s role and get a step-by-step checklist for your first deployment.','guide','Start setup'],
@@ -199,7 +251,8 @@ function sb_home($scan,$counts,$pending,$warning){
     echo '<div class="sb-home"><small>DEPLOYMENT OVERVIEW</small><h2>'.esc_html($title).'</h2><p>'.esc_html($hint).'</p>';
     sb_link($to,$button,true);echo '</div><h2>Connections</h2>';sb_cards($scan);
     sb_branch_notice($scan);
-    echo '<h2>Changes</h2>';sb_changes($scan,$counts);
+    sb_order($scan,$counts);
+    sb_recovery_guide();
 }
 function sb_changes($scan,$counts){
     $totals=sb_totals($scan);

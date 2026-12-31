@@ -2,9 +2,21 @@
 
 Move a WordPress site to staging, review changes and approve selected releases. A trusted administrator can send a landing page without copying the store database. A developer can review theme changes through a private GitHub repository.
 
-**5.3.2 review build** · Single-site WordPress · PHP 8.1+ · Use isolated sites with independent backups. [Test results and open directory findings](docs/testing-5.3.2.md) · [Detailed workflow and recovery](sitebridgeworkflow.md) · [Release history](sitebridge.md)
+**5.4.0** · Single-site WordPress · PHP 8.1+ · Use isolated sites with independent backups. [Test results and open directory findings](docs/testing-5.4.0.md) · [Detailed workflow and recovery](sitebridgeworkflow.md) · [Release history](sitebridge.md)
 
 ![SiteBridge Home with first-run setup and connection cards](docs/screenshots/overview.png)
+
+## Choose an edition
+
+| ZIP | Use |
+|---|---|
+| `sitebridge-deployment-manager-5.4.0.zip` | Full edition with manual GitHub code delivery. Update it from a trusted build. |
+| `sitebridge-deployment-manager-directory-5.4.0.zip` | WordPress.org review candidate. Includes Standard, backups and external Actions support. The manual GitHub file installer is omitted. This candidate has not been submitted. |
+| `sitebridge-recovery-kit-5.4.0.zip` | Separate server tools for an administrator. Keep outside WordPress. |
+
+Both plugin ZIPs use the same plugin folder. Install one edition. Before switching away from manual delivery, complete pending recoveries and review your restore point before disconnecting. Follow manual pull instructions below only with the full edition.
+
+Home lists the deployment order. Check code first, then software and native database updates. Resolve blockers before previewing content. Select **Review rollback options** to see the scope of existing records on this site.
 
 ## Choose a workflow
 
@@ -20,7 +32,7 @@ Move a WordPress site to staging, review changes and approve selected releases. 
 ## Install and start
 
 1. Use a single WordPress installation per environment with separate databases. The plugin declares WordPress 6.5 or later. See the test report for the versions actually exercised. Enable OpenSSL, Sodium, zlib and MySQLi. Plugin updates also require ZipArchive and direct file access. Use HTTPS outside localhost and stable WordPress salts.
-2. Obtain the built **sitebridge-deployment-manager-5.3.2.zip** from a trusted build or [build it](#build-and-test). In **Plugins → Add Plugin → Upload Plugin**, install the ZIP and activate. Keep the separate recovery kit off the web root. Remove any duplicate MU edition before activation.
+2. Obtain the built **sitebridge-deployment-manager-5.4.0.zip** from a trusted build or [build it](#build-and-test). In **Plugins → Add Plugin → Upload Plugin**, install the ZIP and activate. Keep the separate recovery kit off the web root. Remove any duplicate MU edition before activation.
 3. As a trusted administrator, select **Start SiteBridge setup** on Plugins or **SiteBridge → Setup guide**. Confirm the role of this installation. WordPress can report production on an unconfigured host. The guide never edits the host environment.
 4. Choose **Standard** for a first content transfer. Choose **GitHub** for manual code review or **Advanced CI/CD** on an outgoing site with an external server operator. Select **Show my checklist**. Return to the guide after each step and use **Refresh checks**.
 
@@ -100,6 +112,8 @@ Select **Advanced CI/CD** on the sender. Under **Settings → GitHub** choose th
 
 ## Recover a release
 
+![Rollback guidance on a new installation](docs/screenshots/history.png)
+
 Open **Rollback** on the installation that performed the change. Stop new writes and check for later edits first.
 
 | Operation | Recovery |
@@ -124,7 +138,7 @@ Screenshots use a disposable WordPress installation, example domains and simulat
 
 ## Build and test
 
-Use Python 3.10+ and PHP CLI 8.1+ with PHP available on PATH or set PHP_BIN to the executable. Run `python build.py` in this directory. Upload only the plugin ZIP from dist to WordPress. The second ZIP is for a server administrator. Keep it outside WordPress.
+Use Python 3.10+ and PHP CLI 8.1+ with PHP available on PATH or set PHP_BIN to the executable. Run `python build.py` in this directory. Upload one plugin ZIP from dist. The automated tests unpack both editions and exercise migrations on disposable MySQL and MariaDB servers. See [test instructions](tests/README.md).
 
 The build checks release metadata, source lists, PHP and Python syntax, example JSON and ZIP integrity. GitHub Actions runs the same checks on main, feature branches, pull requests and future version tags. It stores build artifacts for review. It has no site credentials or deployment job.
 

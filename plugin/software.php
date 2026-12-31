@@ -2,6 +2,14 @@
 namespace SiteBridge\Deploy;
 defined('ABSPATH') || exit;
 
+function sb_read_git_blob($c,$token,$sha){
+    $blob=gh_api($c,$token,'GET','/git/blobs/'.gh_oid($sha));
+    check(($blob['encoding']??'')==='base64','Expected GitHub file content.');
+    $bytes=base64_decode($blob['content']??'',true);
+    check($bytes!==false && strlen($bytes)<=4194304 && !str_contains($bytes,"\0") && preg_match('//u',$bytes) && sha1('blob '.strlen($bytes)."\0".$bytes)===$sha,'Invalid or oversized GitHub content.');
+    return $bytes;
+}
+
 // A release names an installed plugin and two versions. Never accept a remote download URL.
 function sb_valid_offer($file,$v){
     return is_string($file) && preg_match('~^[a-z0-9_-]+/[a-zA-Z0-9_-]+\.php$~D',$file)
@@ -39,7 +47,7 @@ function sb_read_pin($c,$token,$head,$file){
     check(isset($list['tree']) && empty($list['truncated']),'Cannot verify repository.');
     foreach($list['tree'] as $item)if($item['path']===sb_pin_path($file)){
         check($item['type']==='blob' && $item['mode']==='100644','Unexpected plugin record.');
-        return [$base,pull_blob($c,$token,$item['sha'])];
+        return [$base,sb_read_git_blob($c,$token,$item['sha'])];
     }
     return [$base,null];
 }

@@ -10,10 +10,11 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.3.2';
+const VER = '5.4.0';
+const MANUAL_DELIVERY = true;
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/replace.php';
-require_once __DIR__.'/pull.php';
+if(MANUAL_DELIVERY)require_once __DIR__.'/pull.php';
 require_once __DIR__.'/workspace.php';
 require_once __DIR__.'/dashboard.php';
 require_once __DIR__.'/software.php';
@@ -437,6 +438,11 @@ function gh_discover(){
     return ['installation'=>$id,'repo'=>(int)$r['id'],'name'=>$r['full_name'],'private'=>(bool)$r['private']];
 }
 
+function manual_config(){
+    if(!MANUAL_DELIVERY)return [];
+    $c=opt('manual');
+    return $c && $c['site']===site() && opt('gh_app')?$c:[];
+}
 function gh_config(){
     $m=manual_config();
     if($m)return $m['role']==='production' || $m['target']!==opt('target','') ? [] : $m;
@@ -672,7 +678,7 @@ function gh_execute($input){
         return workflow_propose($input);
     }
     if($action==='gh_disconnect'){
-        check(!opt('pull_journal'),'Finish recovery before disconnecting.');
+        check(!opt('pull_journal') && (MANUAL_DELIVERY || !opt('pull_backup')),'Finish recovery and review existing restore points in the original edition before disconnecting.');
         check(!empty($input['confirm']),'Confirm disconnection.');
         forget('manual');forget('pull_backup');
         forget('gh_config');forget('gh_app');
@@ -680,7 +686,7 @@ function gh_execute($input){
         return 'Local key removed. Uninstall or delete the app in GitHub to revoke access there.';
     }
     if($action==='gh_pair'){
-        check(empty(opt('gh_app')['readonly']) && !manual_config(),'Use a sender app and disconnect manual mode before enabling automatic delivery.');
+        check(empty(opt('gh_app')['readonly']) && !opt('manual'),'Use a sender app and disconnect manual mode before enabling automatic delivery.');
         $r=gh_discover();
         check(hash_equals(digest($r),$input['ticket']??'') && !empty($input['confirm']),'Repository selection changed or was not confirmed.');
         $stage=$input['stage']??'';
@@ -802,7 +808,12 @@ function gh_page(){
         gh_ready();
         $app=opt('gh_app');
         if(!$app){
-            echo '<p>1. Create a private GitHub App using your GitHub account. This sends your site and admin callback URLs to GitHub.</p>
+            if(!MANUAL_DELIVERY && (guide_profile()['role']??'')==='production'){
+                echo '<p>Production receives code through your external workflow. Connect Standard for incoming content.</p></section>';
+                return;
+            }
+            if(!MANUAL_DELIVERY)echo '<p>Create a private GitHub App on the sending site and install it on one private website repository. This sends site and callback URLs to GitHub and requests repository contents read/write, Actions read and metadata access. Configure an independent deployment workflow.</p>';
+            else echo '<p>1. Create a private GitHub App using your GitHub account. This sends your site and admin callback URLs to GitHub.</p>
             <p>2. Install it on <strong>Only select repositories</strong> and select one repository. Local and staging request Contents read/write. Production only needs read access. Both read Actions and repository metadata.</p>
             <p>3. Return here and select Local, Staging or Production. Only Advanced needs a delivery workflow.</p>';
             $role=guide_profile()['role']??'';
@@ -812,7 +823,7 @@ function gh_page(){
                 sb_link('guide','Review setup');
             }else{
                 gh_manifest();
-                gh_manifest(true);
+                if(MANUAL_DELIVERY)gh_manifest(true);
             }
         }else{
             echo '<details '.(!gh_config() && !manual_config()?'open':'').'><summary>Manage GitHub access</summary>';
@@ -821,6 +832,10 @@ function gh_page(){
             echo '<label><input type="checkbox" name="confirm" value="1" required> Remove the stored key and connection from this site.</label> ';
             submit('Disconnect',false,false);
             echo '</details></section>';
+            if(!MANUAL_DELIVERY && (opt('manual') || !empty($app['readonly']))){
+                echo '<p>Existing manual connection is paused. Resolve any recovery in the original edition before disconnecting.</p>';
+                return;
+            }
             if(manual_config()){
                 echo '<p>Connected as <strong>'.esc_html(manual_config()['role']).'</strong> · '.esc_html(manual_config()['name'].' · '.sb_branch(manual_config(),'staging').' → '.sb_branch(manual_config(),'production')).'. Disconnect to change the role. Disconnecting removes the pull restore point.</p>';
                 if(!gh_config() && manual_config()['role']!=='production')echo '<p>Your content destination changed. Reconfirm the site role after disconnecting, before your next push.</p>';
@@ -835,7 +850,7 @@ function gh_page(){
             }else{
                 $c=[];
                 $r=gh_discover();
-                if((guide_profile()['method']??'')!=='auto')manual_form($r);
+                if(MANUAL_DELIVERY && (guide_profile()['method']??'')!=='auto')manual_form($r);
                 if(!empty($app['readonly']))return;
                 echo '<section><details '.((guide_profile()['method']??'')==='auto'?'open':'').'><summary>Advanced · Automatic delivery through Actions</summary>';
             }
@@ -1401,6 +1416,8 @@ function operation($input) {
     if($action==='guide_save')return guide_save($input);
     if(in_array($action,['pair_request','pair_decide'],true))return sb_pair_action($input);
     if(in_array($action,['software_send','software_receive','software_undo'],true))return sb_software_action($input);
+    if(!MANUAL_DELIVERY && in_array($action,['manual_pair','pull_apply','pull_undo'],true))
+        throw new Notice('Manual code delivery is unavailable in this edition.');
     if($action==='manual_pair')return manual_pair($input);
     if($action==='refresh_software'){
         gh_ready();
@@ -1628,6 +1645,12 @@ function screen(){
 .sbd header{background:linear-gradient(115deg,#11293d,#075d59);box-shadow:0 4px 12px #102f4010}
 .sbd nav{gap:5px;border:none;margin-bottom:16px}.sbd nav a{border-radius:6px;padding:9px 12px}.sbd nav a.active,.sbd nav a:hover{background:#d4ede9;color:#064e49;border:0}
 .sbd .sb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:14px}
+.sbd .sb-order{margin:12px 0;list-style:none;padding:0}
+.sbd .sb-order li{background:#fff;border:1px solid #cfdee0;border-radius:12px;padding:16px;min-width:0}
+.sbd .sb-order a{display:block;text-decoration:none;color:#105c59;font-size:16px}
+.sbd .sb-order span{display:block;font-size:13px;margin-top:8px}
+.sbd .sb-order p{margin:6px 0 0;color:#465e70}
+.sbd .sb-recovery dd{margin:4px 0 12px}
 .sbd .sb-grid section{display:flex;flex-direction:column;align-items:flex-start;margin:0;box-shadow:0 3px 7px #122a3908;min-width:0}
 .sbd .sb-grid small{color:var(--green);font-size:11px;letter-spacing:1.3px;font-weight:700}
 .sbd .sb-grid h2{font-size:21px;margin:14px 0 0;line-height:1.25}
@@ -1664,8 +1687,8 @@ function screen(){
     elseif($tab==='connections')sb_settings($scan);
     elseif($tab==='gitsettings')gh_page();
     elseif($tab==='github'){
-        if(!opt('pull_journal'))pull_panel(manual_config());
-        else echo '<p>Resolve the interrupted pull in Rollback first.</p>';
+        if(opt('pull_journal'))echo '<p>Resolve the interrupted pull in Rollback first.</p>';
+        elseif(MANUAL_DELIVERY)pull_panel(manual_config());
         if(gh_config() && !opt('pull_journal'))gh_panel();
         if(!gh_config() && !manual_config())sb_link('gitsettings','Configure GitHub',true);
         if($scan['updates'] || sb_offers())sb_software($scan);
@@ -1811,7 +1834,9 @@ HTML;
         }
         echo '</section>';
     } elseif ($tab==='history') {
-        sb_site_recovery();sb_plugin_recovery();pull_recovery();
+        sb_recovery_guide(true);
+        sb_site_recovery();sb_plugin_recovery();
+        if(MANUAL_DELIVERY)pull_recovery();
         gh_panel(true);
         if(opt('recovery')){
             box('Interrupted update','Review the diagnostic log first. Recovery checks for newer edits before restoring touched content.');

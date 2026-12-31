@@ -15,6 +15,10 @@ expect5((bool)get_transient('sbd_welcome_'.get_current_user_id()),'activation pr
 delete_transient('sbd_welcome_'.get_current_user_id());
 foreach(['local','staging','production'] as $role){
  foreach(['standard','manual','auto'] as $method){
+    if(!D\MANUAL_DELIVERY && $method==='manual'){
+        blocked5(fn()=>D\operation(['role'=>$role,'method'=>$method]+$guideInput),'Choose the role');
+        continue;
+    }
     if($method==='auto' && $role==='production')continue;
     D\operation(compact('role','method')+$guideInput);
     expect5(D\guide_profile()['role']===$role && D\guide_profile()['method']===$method && D\opt('target')===$before && !D\opt('trust') && !D\opt('gh_app'),'preferences only');
@@ -22,7 +26,7 @@ foreach(['local','staging','production'] as $role){
     expect5(str_contains($guideView,'Refresh checks') && str_contains($guideView,'Test a small release'),'checklist');
  }
  $_GET=['tab'=>'gitsettings'];ob_start();D\screen();$guideView=ob_get_clean();
- expect5(str_contains($guideView,'Connect production')===($role==='production') && str_contains($guideView,'Connect GitHub for')===($role!=='production'),'GitHub scope');
+ expect5(str_contains($guideView,'Connect production')===(D\MANUAL_DELIVERY && $role==='production') && str_contains($guideView,'Connect GitHub for')===($role!=='production'),'GitHub scope');
 }
 D\forget('guide');
 D\save('gh_app',['readonly'=>true]);

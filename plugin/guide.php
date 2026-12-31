@@ -3,11 +3,14 @@ namespace SiteBridge\Deploy;
 defined('ABSPATH') || exit;
 
 // These preferences guide the UI. Never derive authorization or restore eligibility from them.
+function guide_methods(){
+    return MANUAL_DELIVERY ? ['standard','manual','auto'] : ['standard','auto'];
+}
 function guide_profile(){
     $saved=opt('guide');
     return ($saved['site']??'')===site()
         && in_array($saved['role']??'',['local','staging','production'],true)
-        && in_array($saved['method']??'',['standard','manual','auto'],true) ? $saved : [];
+        && in_array($saved['method']??'',guide_methods(),true) ? $saved : [];
 }
 function guide_bound_role(){
     $manual=manual_config();
@@ -30,7 +33,7 @@ function guide_save($input){
     check(admin_ok() && !is_multisite(),'Use a single-site administrator account.');
     $role=$input['role']??'';
     $method=$input['method']??'';
-    check(in_array($role,['local','staging','production'],true) && in_array($method,['standard','manual','auto'],true),'Choose the role and delivery method.');
+    check(in_array($role,['local','staging','production'],true) && in_array($method,guide_methods(),true),'Choose the role and delivery method.');
     check(!guide_bound_role() || $role===guide_bound_role(),'The role must match the existing GitHub connection.');
     check(!($role==='production' && opt('gh_app') && empty(opt('gh_app')['readonly'])),'Disconnect the write-enabled app before setting up production.');
     check(!($role==='production' && $method==='auto'),'Automatic delivery is configured by the sending site.');
@@ -49,6 +52,7 @@ function guide_screen($scan){
     $method=$profile['method']??($manual?'manual':($auto?'auto':'standard'));
     $roles=['local'=>['Local','Prepare changes and send them to staging.'],'staging'=>['Staging','Review incoming changes and test before promotion.'],'production'=>['Production','Receive approved releases on the live site.']];
     $methods=['standard'=>['Standard','Pair two sites for selected content and plugin updates. No GitHub required.'],'manual'=>['GitHub','Review website code before each push and pull. Use a private repository.'],'auto'=>['Advanced CI/CD','Send code through GitHub Actions to an external receiver. Requires server setup.']];
+    if(!MANUAL_DELIVERY)unset($methods['manual']);
     $edit=!$profile || isset($_GET['edit_guide']) || ($profile && $role!==$profile['role']);
     echo '<style>.sbd .sb-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;margin:12px 0 20px}.sbd .sb-options label{border:1px solid #bbcbd1;border-radius:10px;padding:16px;line-height:1.5}.sbd .sb-options label:has(:checked){border-color:#006c62;background:#eefaf6;box-shadow:inset 0 0 0 1px #006c62}.sbd .sb-options small{display:block;margin-top:8px;font-size:13px}.sbd .sb-options label:has(:disabled){opacity:.65}.sbd .sb-guide legend{font-weight:600;font-size:16px}.sbd .sb-guide h3{margin:0 0 6px}.sbd .sb-guide section{margin:10px 0}</style>';
     echo '<div class="sb-guide"><div class="sb-home"><small>SETUP GUIDE</small><h2>'.($edit?'How will you use this site?':esc_html($roles[$role][0].' · '.$methods[$method][0])).'</h2><p>WordPress environment: '.esc_html(wp_get_environment_type()).'. Verify the role before continuing. Your choice only changes guidance and GitHub defaults.</p></div>';
@@ -63,7 +67,7 @@ function guide_screen($scan){
             }
             echo '</div></fieldset>';
         }
-        echo '<p>Production uses a read-only GitHub App. Configure automatic delivery on the sender.</p>';
+        echo MANUAL_DELIVERY ? '<p>Production uses a read-only GitHub App. Configure automatic delivery on the sender.</p>' : '<p>For production choose Standard. Configure automatic code delivery on the sender.</p>';
         submit('Show my checklist');
         echo '</section>';
     }else{
@@ -79,7 +83,7 @@ function guide_screen($scan){
         if($method!=='standard'){
             $repo=$manual?:gh_config();
             $flow=sb_branch($repo,'staging').' → '.sb_branch($repo,'production');
-            $steps[]=['Connect GitHub',($role==='production'?'Use read-only access. ':'Use the sender app. ').'Select only the private website repository. '.($repo?'Configured branches: '.$flow.'.':'Suggested branches: staging and main. Verify the actual names.').' Never combine manual and automatic deployments to the same branch.','gitsettings',($method==='manual'?$manual:$auto)?'Connected':(opt('gh_app')?'Authorized':'Pending')];
+            $steps[]=['Connect GitHub',($role==='production'?'Use read-only access. ':'Use the sender app. ').'Select only the private website repository. '.($repo?'Configured branches: '.$flow.'.':'Suggested branches: staging and main. Verify the actual names.').' Use only one delivery method on each branch.','gitsettings',($method==='manual'?$manual:$auto)?'Connected':(opt('gh_app')?'Authorized':'Pending')];
             if($method==='auto')$steps[]=['Verify the external receiver','Have the server administrator configure backups, credentials and a health check. Review the workflow and verify the Actions run.','setup','Review'];
         }
         $steps[]=['Check compatibility', $role==='local'?'Review software, schema and database markers. Resolve blocking differences before sending content.':'Compare environments on the sender. Review local diagnostics here before approval.', $role==='local'?'checks':'log','Review'];
