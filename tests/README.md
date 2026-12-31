@@ -1,6 +1,12 @@
 # Disposable integration check
 
-For 5.3.0, the target phase also includes guide.php. Run both the fresh and populated sequences with the selected PHP binary for MySQL and MariaDB. The tests use the source plugin from this repository. Test the built ZIP separately via Plugins → Upload Plugin and confirm the one-time setup link, saved checklist and selected GitHub scope.
+For 5.3.1, run the standard matrix below with MySQL and MariaDB. Test the minimum declared WordPress core separately. The fixture checks uploaded-path rejection, invalid positions, write verification and protection of concurrent edits. Run the stream test with PHP 8.1 or newer to check both formats.
+
+For the optional large test, provision at least 24 GiB of free temporary space and use a fresh random base and two disposable databases as below. Set SB_LARGE_TEST=1 and SB_MIGRATION_ONLY=1 for the entire run. Use PHP with a 128 MiB limit and run source, target, large and verify in that order. The test writes a synthetic 5 GiB file, uploads the encrypted archive in 4 MiB fragments and verifies the recovered file against its SHA-256. Remove only this fixture's files and databases. Clear both environment variables before standard tests. Do not use large mode on shared production storage.
+
+See [5.3.1 verification](../docs/testing-5.3.1.md) for the packaged ZIP, multipart checks, and Plugin Check comparison.
+
+For 5.3.0 and later, the target phase also includes guide.php. Run both the fresh and populated sequences with the selected PHP binary for MySQL and MariaDB. The tests use the source plugin from this repository. Test the built ZIP separately via Plugins → Upload Plugin and confirm the one-time setup link, saved checklist and selected GitHub scope.
 
 Run python tests/check-receiver.py for portable receiver tests and python tests/check-stream.py for the download test. The former does not run a Linux server or contact a website.
 

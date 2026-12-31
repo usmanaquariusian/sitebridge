@@ -9,7 +9,12 @@ ob_start();
 echo 'stray page output';
 ob_start(static function($s){return 'filtered:'.$s;});
 echo 'unexpected plugin output';
-$f=tmpfile();
-fwrite($f,'SBC1');
-for($i=0;$i<96;$i++)fwrite($f,str_repeat(chr($i),524288));
+$f=new SplTempFileObject(0);
+if(($argv[1]??'')==='signed'){
+    $bytes=str_repeat('a',128)."\n".'{"field":"<a>&"}';
+    $f->fwrite($bytes);
+    SiteBridge\Deploy\send_attachment($f,strlen($bytes),'sbd');
+}
+$f->fwrite('SBC1');
+for($i=0;$i<96;$i++)$f->fwrite(str_repeat(chr($i),524288));
 SiteBridge\Deploy\copy_stream_download($f);

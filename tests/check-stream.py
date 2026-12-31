@@ -12,4 +12,8 @@ with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
             raise RuntimeError(f"Corrupt or truncated block {i}")
     if proc.stdout.read(1) or proc.wait():
         raise RuntimeError("Unexpected response suffix or PHP failure")
+expected = b'a' * 128 + b'\n{"field":"<a>&"}'
+if subprocess.check_output(cmd + ['signed']) != expected:
+    raise RuntimeError("Signed attachment changed")
+print("Signed attachment streamed intact")
 print("48 MiB streamed intact with nested buffers and 24 MiB PHP memory limit")

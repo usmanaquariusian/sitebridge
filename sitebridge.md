@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.3.0 test build, stable version 4.1.0 · Private development**
+**5.3.1 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,12 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.3.1 test build - 2026-12-31
+
+Hardened archive transfers, file swaps and upload validation. Fixed rollback for WordPress 6.5 when file deletion returns no value. Both migration modes and undo passed on the Windows test matrix and isolated Linux Docker. A synthetic 5 GiB fresh migration passed with a 128 MiB PHP limit. GitHub and failed health checks were simulated. The [verification report](docs/testing-5.3.1.md) lists the environments, warnings and limitations.
+
+Plugin Check 2.2.0 reported zero directory errors and 57 warnings as packaged. Removing the specific annotation for the atomic rename produced one error and 57 warnings. The directory eligibility of in-dashboard GitHub pulls needs clarification before submission. No publication or site rollout.
 
 ### 5.3.0 test build - 2026-12-31
 

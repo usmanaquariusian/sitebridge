@@ -2,7 +2,7 @@
 
 Move a WordPress site to staging, review changes and approve selected releases. A content editor can send a landing page without copying the store database. A developer can review theme changes through a private GitHub repository.
 
-**5.3.0 test build** · Single-site WordPress · PHP 8.1+ · Use isolated sites with independent backups. [Test results and open directory findings](docs/testing-5.3.0.md) · [Detailed workflow and recovery](sitebridgeworkflow.md) · [Release history](sitebridge.md)
+**5.3.1 test build** · Single-site WordPress · PHP 8.1+ · Use isolated sites with independent backups. [Test results and open directory findings](docs/testing-5.3.1.md) · [Detailed workflow and recovery](sitebridgeworkflow.md) · [Release history](sitebridge.md)
 
 ![SiteBridge Home with first-run setup and connection cards](docs/screenshots/overview.png)
 
@@ -20,7 +20,7 @@ Move a WordPress site to staging, review changes and approve selected releases. 
 ## Install and start
 
 1. Use a single WordPress installation per environment with separate databases. The plugin declares WordPress 6.5 or later. See the test report for the versions actually exercised. Enable OpenSSL, Sodium, zlib and MySQLi. Plugin updates also require ZipArchive and direct file access. Use HTTPS outside localhost and stable WordPress salts.
-2. Obtain the built **sitebridge-deployment-manager-5.3.0.zip** from a trusted build or [build it](#build-and-test). In **Plugins → Add Plugin → Upload Plugin**, install the ZIP and activate. Keep the separate recovery kit off the web root. Remove any duplicate MU edition before activation.
+2. Obtain the built **sitebridge-deployment-manager-5.3.1.zip** from a trusted build or [build it](#build-and-test). In **Plugins → Add Plugin → Upload Plugin**, install the ZIP and activate. Keep the separate recovery kit off the web root. Remove any duplicate MU edition before activation.
 3. As a trusted administrator, select **Start SiteBridge setup** on Plugins or **SiteBridge → Setup guide**. Confirm the role of this installation. WordPress can report production on an unconfigured host. The guide never edits the host environment.
 4. Choose **Standard** for a first content transfer. Choose **GitHub** for manual code review or **Advanced CI/CD** on an outgoing site with an external server operator. Select **Show my checklist**. Return to the guide after each step and use **Refresh checks**.
 
