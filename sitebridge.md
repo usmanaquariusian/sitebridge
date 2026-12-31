@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.1.5 test build, stable version 4.1.0 · Private development**
+**5.2.0 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,12 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.2.0 test build - 2026-12-31 - feature/site-copy-and-pull
+
+SiteBridge now has a top-level menu and separate Home, Export site, Import site, Changes, Notifications, Settings, Advanced and Rollback screens. Standard uses signed connection requests and administrator approval with sender verification. GitHub and Actions use separate app authorization on each host. New connections can map staging and live branches, including main. Existing mappings retain their previous names.
+
+Software now distinguishes plugin updates from tracked content and database differences. The sender can publish version records to a private repository and send a signed request. A receiver administrator approves the exact WordPress.org release. A temporary ZIP supports file rollback. Tests used an isolated WordPress installer, synthetic plugin archive, simulated HTTP responses and temporary databases. The isolated installer test verified an activated update, a blocked later edit, manual recovery and automatic recovery after HTTP 500. The GitHub fixture checked version publishing and main branch mapping. A real website repository release, production promotion and plugin-specific database changes require separate verification.
 
 ### 5.1.5 test build - 2026-12-31 - feature/site-copy-and-pull
 

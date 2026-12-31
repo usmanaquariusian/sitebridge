@@ -2,8 +2,14 @@
 namespace SiteBridge\Deploy;
 defined('ABSPATH') || exit;
 
-function workspace_nav($tab,$tabs){
-    $groups=['overview'=>['Home',['overview']],'copy'=>['Site copy',['copy']],'changes'=>['Content',['changes','send','waiting','inbox','connections']],'github'=>['GitHub',['github']],'history'=>['Recovery',['history']],'setup'=>['Advanced',['setup','log','checks']]];
+function sb_navigation(){
+    return ['overview'=>['Home',['overview']],'export'=>['Export site',['export']],'copy'=>['Import site',['copy']],
+        'changes'=>['Changes',['changes','plugins','database','content','send','waiting','github']],
+        'inbox'=>['Notifications',['inbox']],'connections'=>['Settings',['connections','gitsettings','setup']],
+        'checks'=>['Advanced',['checks','log']],'history'=>['Rollback',['history']]];
+}
+function workspace_nav($tab,$tabs,$badges){
+    $groups=sb_navigation();
     echo '<style>
     .sbd{max-width:1120px}.sbd .sb-top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:18px 0}
     .sbd .sb-top strong{font-size:22px;letter-spacing:-.7px}.sbd .sb-top .dashicons{background:#08675e;color:#fff;width:26px;height:26px;line-height:26px;border-radius:8px}
@@ -15,48 +21,38 @@ function workspace_nav($tab,$tabs){
     .sbd .sb-grid section{border-radius:14px;padding:24px}.sbd .sb-grid .dashicons{width:36px;height:36px;line-height:36px;font-size:21px;border-radius:10px;background:#dcf4ef;color:#07675e;margin-bottom:16px}
     .sbd input[type=password],.sbd input[type=file]{max-width:100%}.sbd summary{font-weight:600}.sbd .sb-grid section p{font-size:14px}
     .sbd .sb-site{overflow-wrap:anywhere;color:#385966}.sbd .sb-grid a.button{display:inline-block}
+    .sbd nav em{font-style:normal;padding:1px 6px;background:#006c62;border-radius:12px;color:white;font-size:11px}
+    .sbd .sb-chip{color:#40546b;background:#edf2f6;border-radius:30px;font-weight:600;padding:5px 10px}
+    .sbd .sb-chip.ok{background:#dbf5e9;color:#096049}
+    .sbd .sb-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:16px 0}
+    .sbd .sb-metrics a{border:1px solid #cedbe2;border-radius:12px;background:white;text-decoration:none;font-weight:600;color:#304b60;padding:18px}
+    .sbd .sb-metrics a:hover{border-color:#006c62;background:#f4fffc}
+    .sbd .sb-metrics strong{display:block;font-size:27px;line-height:1.3;color:#07675e}.sb-metrics span{float:right}
+    .sb-alert{padding:14px;background:#fff7e4;border-left:4px solid #c38419}
+    .sbd .sb-transfer{padding:14px;background:#edf9f6;border-left:4px solid #006c62;margin:12px 0}
+    .sbd .sb-transfer progress{display:block;width:100%;accent-color:#006c62}
+    .sbd nav+nav{background:transparent;border:0;padding:0}
+    .sbd .sb-cards section{padding:20px}
+    .sbd .sb-home a.button{color:#075d59;background:white}.sbd .sb-home a.button:hover{background:#e0f7f0;color:#075d59}
+    .sbd table td{word-break:break-word}
+    @media(max-width:600px){.sbd .sb-metrics{grid-template-columns:1fr 1fr}.sbd .sb-metrics a{padding:12px}.sbd .sb-grid section{padding:16px}.sbd nav a{font-size:12px}}
     </style><div class="sb-top"><strong><span class="dashicons dashicons-randomize"></span> SiteBridge</strong><span class="sb-site">'.esc_html(site()).'</span></div><nav>';
     foreach($groups as $key=>[$title,$values]){
         $active=in_array($tab,$values,true);
         if($active)$sub=$values;
-        echo '<a '.($active?'class="active" aria-current="page"':'').' href="'.esc_url(admin_url_for($key)).'">'.esc_html($title).'</a>';
+        echo '<a '.($active?'class="active" aria-current="page"':'').' href="'.esc_url(admin_url_for($key)).'">'.esc_html($title).(!empty($badges[$key])?' <em>'.$badges[$key].'</em>':'').'</a>';
     }
     echo '</nav>';
     if(count($sub??[])>1){
         echo '<nav>';
-        foreach($sub as $key)echo '<a class="'.($tab===$key?'active':'').'" href="'.esc_url(admin_url_for($key)).'">'.esc_html($tabs[$key]).'</a>';
+        foreach($sub as $key)echo '<a class="'.($tab===$key?'active':'').'" href="'.esc_url(admin_url_for($key)).'">'.esc_html($tabs[$key]).($key!=='changes' && !empty($badges[$key])?' <em>'.$badges[$key].'</em>':'').'</a>';
         echo '</nav>';
     }
 }
-function workspace_home($target,$pending,$counts,$warning){
-    $manual=manual_config();
-    $in=opt('trust');
-    $next=match(true){
-        (bool)(opt('recovery')||opt('pull_journal'))=>['Recovery needed','Check the interrupted deployment before continuing.','history','Review recovery'],
-        (bool)$pending=>['Content ready for review','Check the incoming changes before applying them here.','inbox','Open Inbox'],
-        (bool)$warning=>['Check your connection',$warning,'connections','Review pairing'],
-        !empty($counts['changes'])=>[$counts['changes'].' content changes','Review the changes for '.$target.' and send them for approval.','changes','Review changes'],
-        !empty($counts['waiting'])=>['Waiting for approval','Open the receiving site to approve the latest release.','waiting','View submission'],
-        (bool)($in||$target)=>['Content connected',$target?'Sending to '.$target:'Receiving from '.$in['from'],$target?'changes':'inbox',$target?'View changes':'Check Inbox'],
-        (bool)($manual||gh_config())=>['Code connected','Check the repository for updates or pair WordPress sites to send content.','github','Review code'],
-        default=>['Start with a site copy','Download an encrypted copy or restore it on an isolated staging site. Already have matching sites? Choose Standard below.','copy','Copy a site']
-    };
-    echo '<div class="sb-home"><small>NEXT STEP</small><h2>'.esc_html($next[0]).'</h2><p>'.esc_html($next[1]).'</p><a class="button" href="'.esc_url(admin_url_for($next[2])).'">'.esc_html($next[3]).' →</a></div>';
-    if(!opt('pull_journal'))pull_panel($manual,true);
-    echo '<div class="sb-grid">';
-    foreach([
-        ['admin-page','Standard','Send pages, posts and supported product details. Approve each batch in the Inbox.',($target||$in)?'See content':'Connect sites',$target?'changes':($in?'inbox':'connections')],
-        ['editor-code','GitHub','Push code to a branch. Review and pull updates on each receiving site. No server workflow required.',opt('gh_app')?'Review code':'Connect GitHub','github'],
-        ['admin-tools','Advanced','Set up automatic delivery through GitHub Actions and a separate server receiver.','Set up automation','setup']
-    ] as [$icon,$name,$desc,$label,$tab]){
-        echo '<section><span aria-hidden="true" class="dashicons dashicons-'.$icon.'"></span><h2>'.$name.'</h2><p>'.$desc.'</p><a class="button" href="'.esc_url(admin_url_for($tab)).'">'.$label.'</a></section>';
-    }
-    echo '</div><p><a class="button" href="'.esc_url(admin_url_for('overview')).'">Refresh status</a> <a class="button" href="'.esc_url(admin_url_for('checks')).'">Compare environments</a></p>';
-}
-function copy_page(){
-    try{copy_access();}catch(\Throwable $e){box('Site copy unavailable',problem($e));echo '</section>';return;}
-    box('1 · Download a site backup','Includes the database, plugins, themes, MU plugins, languages and uploads. Keeps WordPress core, server configuration, caches and SiteBridge identity separate. Use a quiet source and store the key separately from the file.');
-    form('copy_download','copy');
+function sb_export_page(){
+    try{copy_access();}catch(\Throwable $e){box('Export unavailable',problem($e));echo '</section>';return;}
+    box('Export site','Includes the database, plugins, themes, MU plugins, languages and uploads. Keeps WordPress core, server configuration, caches and SiteBridge identity separate. Use a quiet source and store the key separately from the file.');
+    form('copy_download','export');
     echo '<p><label>Save this private recovery key<br><input type="text" name="key" autocomplete="off" readonly value="'.esc_attr(bin2hex(random_bytes(32))).'" onclick="this.select()"></label></p>
     <p>Protect this file like a database backup. It includes users, orders and third-party settings. Keep the page open while it downloads.</p>
     <label><input required type="checkbox" name="confirm" value="1"> I saved the key. SiteBridge cannot recover a lost key.</label><br>';
@@ -128,18 +124,23 @@ function copy_page(){
 </script>
 HTML;
     echo '</section>';
-    $replacing=($_GET['restore']??'')==='replace';
+}
+function sb_site_recovery(){
     $backup=opt('replace_pending')?:opt('site_backup');
     if($backup){
         box('Recover the previous website','Recovery point from '.($backup['date']??'').' UTC. This returns users, orders and settings to their earlier state. Any newer data will no longer be live.');
         echo '<details><summary>Roll back website</summary>';
-        form('site_undo','copy',digest($backup));
+        form('site_undo','history',digest($backup));
         echo '<p><label>Type '.esc_html(site()).'<br><input name="address" required autocomplete="off" type="text"></label></p>
         <p><label>Type ROLL BACK<br><input name="phrase" required pattern="ROLL BACK" autocomplete="off"></label></p>';
         submit('Roll back website',true,false);
         echo '</details></section>';
     }
-    box('2 · Restore a backup','Choose a destination type. Only use backups you created and trust.');
+}
+function copy_page(){
+    try{copy_access();}catch(\Throwable $e){box('Import unavailable',problem($e));echo '</section>';return;}
+    $replacing=($_GET['restore']??'')==='replace';
+    box('Import site','Choose a destination type. Only use backups you created and trust.');
     echo <<<'HTML'
 <style>
 .sbd #restore-method{scroll-margin-top:60px;--accent:#006c62;--line:#cfdce0;color:#193441;margin-top:18px}
@@ -265,8 +266,6 @@ HTML;
         else echo '<p>'.esc_html($e instanceof Notice?$e->getMessage():'Check the destination configuration.').'</p><details><summary>Prepare a fresh staging site</summary><p>Set WP_ENVIRONMENT_TYPE to staging on the new host. Activate only SiteBridge. Disable external object cache, block external side effects and keep the site private. Never change a live site’s environment to bypass these checks.</p></details>';
     }
     echo '</div></div></section>';
-    box('3 · Connect your sites','Once both sites match, use Standard for future changes. Pair with the public signing key on the receiving site.');
-    echo '<a class="button" href="'.esc_url(admin_url_for('connections')).'">Connect sites</a></section>';
 }
 function manual_form($r){
     $c=manual_config();
@@ -274,7 +273,8 @@ function manual_form($r){
     echo '<p><b>'.esc_html($r['name']).'</b></p>';
     if($c)echo '<p>Connected as '.esc_html($c['role']).'.</p>';
     else{
-        form('manual_pair','github',digest($r));
+        form('manual_pair','gitsettings',digest($r));
+        sb_branch_inputs();
         echo '<p><label>This site is <select name="role">'.(empty(opt('gh_app')['readonly'])?'<option value="local">Local · push to staging</option><option value="staging">Staging · pull and promote</option>':'').'<option value="production">Production · pull approved code</option></select></label></p>
         <p>Connect receivers while their files still match the chosen branch. Use a private repository containing only managed website code under wp-content.</p>
         <label><input type="checkbox" required name="confirm" value="1"> I verified the repository, branch protection and site role. No automatic deployment runs on this branch.</label><br>';

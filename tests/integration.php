@@ -82,10 +82,16 @@ try{
   $f=fopen($path,'wb');D\copy_export($f,$key);fclose($f);echo 'export ok '.filesize($path)."\n";
  }elseif($mode==='target'){
 
+  if(getenv('SB_TEST_SOFTWARE')==='1'){
+   require __DIR__.'/delivery.php';
+   exit(0);
+  }
   D\copy_fresh();echo "fresh install ok\n";
-  foreach(['overview','copy','github','history','connections','changes','setup'] as $tab){
+  foreach(['overview','export','copy','github','history','connections','changes','setup','gitsettings','content','plugins','database','checks','log','inbox'] as $tab){
    $_GET['tab']=$tab;ob_start();D\screen();$view=ob_get_clean();
    expect5(str_contains($view,'SiteBridge'),'screen '.$tab);
+   if($tab==='export')expect5(str_contains($view,'copy_download') && !str_contains($view,'copy_restore'),'export isolation');
+   if($tab==='copy')expect5(!str_contains($view,'copy_download') && str_contains($view,'copy_restore'),'import isolation');
    if(getenv('SB_TEST_VIEWS') && in_array($tab,['copy','overview','github']))file_put_contents(sys_get_temp_dir().'/sbd5-'.$tab.'.html',preg_replace('/[a-f0-9]{64}/','samplekey',$view));
   }
   echo "screens ok\n";
@@ -257,6 +263,12 @@ try{
  $p=D\gh_preview($c,'fixture');
  echo D\operation(['do'=>'gh_push','ticket'=>D\digest([$c,$p]),'confirm'=>1])."\n";
  expect5($head===str_repeat('c',40),'manual staging push');
+ $head=str_repeat('a',40);
+ $pin=D\sb_publish_pin($c,'demo/demo.php','2.0',[]);
+ expect5($pin['branch']==='staging' && $pin['commit']===str_repeat('c',40),'plugin version commit');
+ blocked5(fn()=>D\sb_branches(['production_branch'=>'staging']),'two different branches');
+ $plan=D\workflow_plan($repo,'production','main');
+ expect5(str_contains($plan['yaml'],"branches: ['main']") && $plan['branch']==='main','workflow branch mapping');
  file_put_contents($style,$original);
  foreach(['staging','production'] as $role){
   D\forget('manual');
@@ -267,10 +279,11 @@ try{
    blocked5(fn()=>D\gh_token(33,456,true),'read-only access');
   }
   $remote=$original;
-  echo D\operation(['do'=>'manual_pair','role'=>$role,'ticket'=>D\digest($repo),'confirm'=>1])."\n";
+  echo D\operation(['do'=>'manual_pair','role'=>$role,'production_branch'=>'main','ticket'=>D\digest($repo),'confirm'=>1])."\n";
   $remote.="body{color:green;}\n";$head=sha1($role);
   $c=D\manual_config();$p=D\pull_preview($c,'fixture');
   expect5(count($p['changed'])===1,'diff');
+  if($role==='production')expect5(D\sb_branch($c,$p['branch'])==='main','production branch');
   $_GET['tab']='github';ob_start();D\screen();$screen=ob_get_clean();
   expect5(str_contains($screen,'Pull to '.ucfirst($role)),'pull UI');
   $input=['do'=>'pull_apply','confirm'=>1,'ticket'=>D\digest([$c,$p])];

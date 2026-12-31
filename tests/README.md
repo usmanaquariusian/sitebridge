@@ -1,5 +1,7 @@
 # Disposable integration check
 
+For the optional WordPress installer test use a new random base and an empty _b database. Copy only wp-admin, wp-includes and wp-settings.php into the local temporary directory named RANDOM_BASE_core. Never symlink these or use a running site as the root. Set SB_TEST_SOFTWARE=1 and invoke target with this disposable core path. The fixture uses a synthetic plugin, simulated WordPress.org metadata and a local ZIP. It verifies source approval, signed release receipt, version checks, install, automatic and manual file recovery. Clear the variable and remove the disposable test files and database afterwards.
+
 Set SB_MIGRATION_ONLY=1 to stop after migration verification. SB_TEST_PORT can select a local database server per invocation. Use the same server for source and its _a database, and the destination server for all _b modes. Never use application databases for fixtures.
 
 The expanded 5.1.5 compatibility matrix used a temporary variation of the fixture. Set the table prefix and literal SQL table references to shop7_, change the source URL to https://local.test/subdir and the theme slug to test-theme, and include a sample active plugin, a zero-byte media file and a nested serialized option with multilingual text. Check the active plugin file, empty file size, text and rewritten URL in both populated and verify modes. The release matrix is in sitebridge.md.

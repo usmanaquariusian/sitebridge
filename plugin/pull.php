@@ -12,6 +12,7 @@ function manual_pair($input){
     check(in_array($role,['local','staging','production'],true),'Choose a site role.');
     check(!opt('pull_journal'),'Resolve pending file recovery before switching.');
     $token=gh_token($r['installation'],$r['repo']);
+    $r['branches']=sb_branches($input);
     $branch=$role==='production'?'production':'staging';
     $head=gh_tip($r,$token,$branch);
     [$tree,$files]=gh_index($r,$token,$head);
@@ -134,7 +135,7 @@ function pull_execute($input){
 }
 function pull_panel($c,$compact=false){
     if(!$c || $c['role']==='local' || !gh_allowed())return;
-    box('Incoming code · '.ucfirst($c['role']),$c['name']);
+    box('Incoming code · '.ucfirst($c['role']),$c['name'].' / '.sb_branch($c,$c['role']));
     try{
         $token=gh_token($c['installation'],$c['repo']);
         $p=pull_preview($c,$token);
