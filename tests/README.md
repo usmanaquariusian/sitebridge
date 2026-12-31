@@ -12,7 +12,11 @@ Use the disposable database procedure below with a compatible WordPress core. Ru
 
 The disposable runner exercises GitHub events and mocked notifications on both editions. The full edition also uses simulated GitHub responses for branch switching, production checks and a second administrator. Run with SB_CHECK_WORKFLOWS=1 on a Linux host with Ruby, YAML and Bash to parse both generated workflows and check shell syntax. No deployment scripts are executed.
 
-## Both 5.9.0 ZIPs
+## Developer tools
+
+Run `python tests/check-status.py` for the pipeline client and `python tools/preview.py --smoke` for an isolated Docker install, WP-CLI status and homepage test. The two-edition WordPress suite includes tests/developer.php for REST access, site isolation, stale IDs and content apply and rollback.
+
+## Both 6.0.0 ZIPs
 
 The backup fixture covers restricted access, scheduled execution without a logged-in user, incremental storage, corruption and wrong-key rejection, selective restore, newer edits, retention and independent snapshots. The ZIP runner extracts the recovery kit and invokes it without WordPress. For a local offsite test with rclone installed, run `python tests/check-offsite.py`. It uses a temporary local remote and no cloud account.
 

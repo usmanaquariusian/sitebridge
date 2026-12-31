@@ -55,6 +55,7 @@ jobs:
           python3 tests/check-package.py
           php tests/multisite.php
           python3 tests/check-receiver.py
+          python3 tests/check-status.py
       - name: Check offsite copies against an isolated local rclone remote
         run: |
           if ! command -v rclone >/dev/null; then

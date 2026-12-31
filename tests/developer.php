@@ -1,0 +1,50 @@
+<?php
+if(PHP_SAPI!=='cli' || !str_starts_with(DB_NAME,'sbt_'))exit;
+use SiteBridge\Deploy as D;
+(static function(){
+    $key=bin2hex(random_bytes(32));
+    define('SITEBRIDGE_STATUS_HASH',hash('sha256',$key));
+    $row=['url'=>'https://monitor.example.org','key'=>$key,'users'=>[1]];
+    define('SITEBRIDGE_SITES',['Visible'=>$row,'Excluded'=>array_replace($row,['users'=>[777]])]);
+    $ssl=$_SERVER['HTTPS']??'';
+    $_SERVER['HTTPS']='on';
+    $request=new WP_REST_Request('POST','/sitebridge/v1/status');
+    expect5(rest_do_request($request)->get_status()>=400,'no credential');
+    $request->set_header('x-sitebridge-status',$key);
+    $reply=rest_do_request($request);
+    expect5($reply->get_status()===200 && count($reply->get_data())===6,'minimal status');
+    $_SERVER['HTTPS']='off';
+    expect5(!D\tools_authorized($request),'HTTPS required');
+    $_SERVER['HTTPS']=$ssl;
+    $calls=0;
+    $mock=static function($pre,$args,$url)use(&$calls,$key){
+        ++$calls;
+        expect5($args['redirection']===0 && $args['headers']['X-SiteBridge-Status']===$key,'restricted transport');
+        return ['response'=>['code'=>200],'body'=>D\json(D\tools_status())];
+    };
+    add_filter('pre_http_request',$mock,10,3);
+    ob_start();D\tools_panel();$html=ob_get_clean();
+    remove_filter('pre_http_request',$mock,10);
+    expect5($calls===1 && str_contains($html,'Visible') && !str_contains($html,'Excluded') && !str_contains($html,$key),'isolated panel');
+    expect5(json_decode(D\tools_cli([],[]),true)['version']===D\VER,'CLI status');
+    blocked5(fn()=>D\tools_cli(['backup'],[]),'Confirm the exact');
+    blocked5(fn()=>D\tools_cli(['apply'],['confirm'=>D\site(),'id'=>'wrong']),'Review the pending');
+    blocked5(fn()=>D\tools_cli(['rollback'],['confirm'=>D\site(),'id'=>'wrong']),'current content');
+    $id=wp_insert_post(['post_title'=>'CLI','post_type'=>'page','post_status'=>'publish','post_content'=>'Before']);
+    $row=D\record($id);
+    $row['content']='After';
+    $pkg=['rows'=>[$row],'media'=>[],'uploads'=>'{{sitebridge_uploads}}'];
+    $source='https://source.example.org';
+    D\save('trust',['host'=>D\site(),'from'=>$source]);
+    $scan=D\inventory();
+    D\save('pending',['ticket'=>'fixture','sourceScan'=>$scan,'destinationScan'=>D\digest($scan),'package'=>$pkg,
+        'state'=>D\inspect($pkg),'source'=>$source,'expires'=>time()+60]);
+    $status=static fn()=>json_decode(D\tools_cli([],[]),true);
+    D\tools_cli(['apply'],['confirm'=>D\site(),'id'=>$status()['apply_id']]);
+    expect5(get_post($id)->post_content==='After','CLI apply');
+    D\tools_cli(['rollback'],['confirm'=>D\site(),'id'=>$status()['rollback_id']]);
+    expect5(get_post($id)->post_content==='Before','CLI rollback');
+    foreach(['timeline','history','trust',D\sync_key($row)] as $name)D\forget($name);
+    wp_delete_post($id,true);
+    echo "Developer tools checks passed\n";
+})();

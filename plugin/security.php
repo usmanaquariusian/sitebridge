@@ -11,6 +11,7 @@ const SECURITY_GROUPS=[
     'export'=>['copy_download','backup_download','file_export'],
     'backup'=>['backup_create','backup_verify','backup_preview','backup_settings'],
     'import'=>['copy_restore','copy_part'],
+    'monitor'=>['sites_view'],
     'audit'=>['audit_view','audit_clear'],
     'settings'=>['gh_pair','gh_convert','gh_disconnect','gh_propose','manual_pair','auto_switch','auto_alerts','guide_save',
         'target','trust','revoke','pair_request','pair_decide','debug','clear']

@@ -1,0 +1,9 @@
+image: python:3.12-alpine
+pipelines:
+  custom:
+    sitebridge-status:
+      - step:
+          name: Check staging
+          deployment: staging
+          script:
+            - python tools/status.py
