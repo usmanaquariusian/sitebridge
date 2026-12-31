@@ -267,31 +267,3 @@ HTML;
     }
     echo '</div></div></section>';
 }
-function manual_form($r){
-    $c=manual_config();
-    box('GitHub · Review before pulling','Use separate staging and production branches for your website. Do not combine manual pulls with automatic delivery to the same site.');
-    echo '<p><b>'.esc_html($r['name']).'</b></p>';
-    if($c)echo '<p>Connected as '.esc_html($c['role']).'.</p>';
-    else{
-        form('manual_pair','gitsettings',digest($r));
-        sb_branch_inputs();
-        echo '<p><label>This site is <select name="role">';
-        foreach(['local'=>'Local · push to staging','staging'=>'Staging · pull and promote','production'=>'Production · pull approved code'] as $role=>$label){
-            if((guide_profile() && guide_profile()['role']!==$role) || (!empty(opt('gh_app')['readonly']) && $role!=='production'))continue;
-            echo '<option value="'.esc_attr($role).'">'.esc_html($label).'</option>';
-        }
-        echo '</select></label></p>
-        <p>Connect receivers while their files still match the chosen branch. Use a private repository containing only managed website code under wp-content.</p>
-        <label><input type="checkbox" required name="confirm" value="1"> I verified the repository, branch protection and site role. No automatic deployment runs on this branch.</label><br>';
-        submit('Connect for manual delivery');
-    }
-    echo '</section>';
-}
-function pull_recovery(){
-    $job=opt('pull_journal')?:opt('pull_backup');
-    if(!$job || !gh_allowed())return;
-    box('Restore pulled files','Undo the most recent pull on this site. Content and GitHub remain unchanged.');
-    form('pull_undo','history',digest($job));
-    submit('Restore previous files',true,false);
-    echo '</section>';
-}

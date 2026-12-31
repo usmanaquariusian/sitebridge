@@ -1,6 +1,14 @@
 # SiteBridge workflow and recovery guide
 
-**5.3.2 review build**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.4.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## 5.4.0 editions, Home and Rollback
+
+Install one ZIP per site. The full edition uses a disabled WordPress.org update URI to prevent automatic replacement by the directory package. Apply its updates manually using verified full ZIPs. The directory candidate excludes pull.php and disables manual pairing, code installation and file undo even if a previous file remains. It retains signed Standard transfers, encrypted site migration, WordPress.org software updates and external Actions delivery. Production receivers use Standard and the independently configured server receiver. All manual code pull instructions in this guide apply only to the full build.
+
+Before changing editions, finish recovery in the full build. Review your backups, then disconnect manual delivery only when the pull undo record is no longer needed. If you switched with an interrupted pull, return to the trusted full edition to recover it. Do not delete stored state to bypass checks.
+
+Follow Home from Code through Software, Database and Content. Unknown counts require a fresh comparison. Rollback summarizes records on this installation. These records can become stale. Existing checks on permissions, current files, database state and branch head still apply. Keep independent backups for downtime and native database upgrades.
 
 ## 5.3.2 privacy and pairing
 

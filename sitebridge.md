@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.3.2 · Main branch review build**
+**5.4.0 · Full edition and WordPress.org candidate**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -8,9 +8,13 @@ The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](reco
 
 The standalone edition handles selected WordPress content and media, environment comparisons, GitHub App authorization, code review and push, staging checks, workflow generation, health checks and guarded rollback. It has been exercised with Twenty Twenty-Five without Elementor or WooCommerce. App creation and staging delivery were verified using a separate private integration site. Workflow proposals, promotion and reversal used simulated GitHub responses. An end-to-end clean installation of the generic receiver and production promotion still need verification.
 
-Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
+Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, expanding the PHP versions covered in CI, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.4.0 · 2026-12-31
+
+Added deployment order and rollback guidance, separate directory packaging and automated fresh restore, replacement and recovery tests. See [verification](docs/testing-5.4.0.md). No directory submission or website deployment.
 
 ### 5.3.2 review build - 2026-12-31
 

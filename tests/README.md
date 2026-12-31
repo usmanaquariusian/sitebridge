@@ -1,5 +1,11 @@
 # Disposable integration check
 
+## Both 5.4.0 ZIPs
+
+Build with `python build.py`. Download [WordPress 6.5](https://wordpress.org/wordpress-6.5.zip) for the isolated CLI fixture. The runner verifies a pinned SHA-256 before extraction. Select a disposable database server on loopback. Set SB_TEST_USER, SB_TEST_PORT and SB_TEST_PASSWORD in the environment. The account needs privileges to create and drop random test databases. Never point tests at application credentials or a production server.
+
+Run `python tests/check-wordpress.py /path/to/wordpress-6.5.zip`. Each edition runs fresh restore and populated replacement with undo in separate pairs of random databases. The script removes its databases and temporary files. Actions repeats the suite on MySQL 8.4 and MariaDB 11.4 before the required build can pass.
+
 For 5.3.2, run the standard matrix below with MySQL and MariaDB. Test the minimum declared WordPress core separately. The fixture checks uploaded-path rejection, invalid positions, write verification and protection of concurrent edits. Run the stream test with PHP 8.1 or newer to check both formats.
 
 For the optional large test, provision at least 24 GiB of free temporary space and use a fresh random base and two disposable databases as below. Set SB_LARGE_TEST=1 and SB_MIGRATION_ONLY=1 for the entire run. Use PHP with a 128 MiB limit and run source, target, large and verify in that order. The test writes a synthetic 5 GiB file, uploads the encrypted archive in 4 MiB fragments and verifies the recovered file against its SHA-256. Remove only this fixture's files and databases. Clear both environment variables before standard tests. Do not use large mode on shared production storage.

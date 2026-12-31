@@ -1,6 +1,6 @@
 # WordPress.org eligibility questions
 
-Draft for the [WordPress Plugins Team](https://developer.wordpress.org/plugins/wordpress-org/plugin-developer-faq/). No message or submission has been sent.
+Original inquiry for the [WordPress Plugins Team](https://developer.wordpress.org/plugins/wordpress-org/plugin-developer-faq/). The maintainer sent this inquiry. The 5.4.0 candidate now excludes manual GitHub code pulls. Await guidance on remaining questions before submission.
 
 **Subject** — SiteBridge Deployment Manager and guideline 8
 

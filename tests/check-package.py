@@ -21,10 +21,14 @@ def findings(data):
 if __name__ == '__main__':
     header = (ROOT / 'plugin/sitebridge-deployment-manager.php').read_text(encoding='utf8')
     version = re.search(r'(?m)^ \* Version: (\d+\.\d+\.\d+)$', header)[1]
-    path = ROOT / 'dist' / f'sitebridge-deployment-manager-{version}.zip'
-    with ZipFile(path) as archive:
-        for item in archive.infolist():
-            issues = findings(archive.read(item))
-            if issues:
-                raise SystemExit(f'{item.filename} needs private review for {", ".join(issues)}')
-    print('Plugin ZIP passed private data pattern checks')
+    for suffix in ('', '-directory'):
+        path = ROOT / 'dist' / f'sitebridge-deployment-manager{suffix}-{version}.zip'
+        with ZipFile(path) as archive:
+            module = 'sitebridge-deployment-manager/pull.php'
+            if (module in archive.namelist()) != (suffix == ''):
+                raise SystemExit('Unexpected manual delivery module')
+            for item in archive.infolist():
+                issues = findings(archive.read(item))
+                if issues:
+                    raise SystemExit(f'{item.filename} needs private review for {", ".join(issues)}')
+        print('Plugin ZIP passed private data pattern checks')
