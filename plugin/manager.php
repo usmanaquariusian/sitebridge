@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.3.0';
+const VER = '5.3.2';
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/replace.php';
 require_once __DIR__.'/pull.php';
@@ -19,7 +19,23 @@ require_once __DIR__.'/dashboard.php';
 require_once __DIR__.'/software.php';
 require_once __DIR__.'/guide.php';
 
-// Existing direct writes need local permissions, including private files outside wp-content.
+// Never derive upload paths from a client-provided filename.
+function uploaded_path($field,$limit){
+    check_admin_referer('sbd_manage');
+    return validated_upload($_FILES[$field]??null,$limit);
+}
+function validated_upload($file,$limit){
+    check(is_array($file) && ($file['error']??null)===UPLOAD_ERR_OK && is_string($file['tmp_name']??null)
+        && is_int($file['size']??null) && $file['size']>0 && $file['size']<=$limit
+        && is_uploaded_file($file['tmp_name']) && !is_link($file['tmp_name'])
+        && filesize($file['tmp_name'])===$file['size'],'Select a complete upload within the size limit.');
+    return $file['tmp_name'];
+}
+function local_stream($path,$mode){
+    check(in_array($mode,['xb','rb','r+b'],true) && !is_link($path),'Unsupported file or access mode.');
+    try{return new \SplFileObject($path,$mode);}
+    catch(\RuntimeException $e){throw new Notice('Could not open a local file. Check permissions and disk space.');}
+}
 function local_permissions($path,$mode){
     require_once ABSPATH.'wp-admin/includes/class-wp-filesystem-base.php';
     require_once ABSPATH.'wp-admin/includes/class-wp-filesystem-direct.php';
@@ -51,7 +67,9 @@ function event($message,$error=false) {
     $writing=true;
     try {
         $log=opt('log');
-        array_unshift($log,[gmdate('Y-m-d H:i:s'),get_current_user_id(),$message,$error,PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]);
+        // Retire legacy actor IDs while preserving the positional log format.
+        foreach($log as $index=>$entry) $log[$index][1]=null;
+        array_unshift($log,[gmdate('Y-m-d H:i:s'),null,$message,$error,PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]);
         update_option('sbd_log',array_slice($log,0,100),false);
     } finally { $writing=false; }
 }
@@ -681,7 +699,7 @@ function gh_execute($input){
             $c[$branch.'_workflow']=$workflow;
         }
         save('gh_config',$c);
-        event('Connected GitHub repository '.$r['name'].' · '.$stage);
+        event('Connected GitHub repository for '.$stage);
         return 'Connected to '.$c['name'].' on '.sb_branch($c,$stage).'. Open Changes → GitHub to review code changes.';
     }
     $c=gh_config();
@@ -1223,10 +1241,9 @@ function import_media($pkg) {
             $bytes=validate_file($a);
             $base=wp_normalize_path(realpath(wp_get_upload_dir()['basedir']));
             check(!is_link(dirname($path,2)) && !is_link(dirname($path)) && wp_mkdir_p(dirname($path)) && str_starts_with(wp_normalize_path(realpath(dirname($path))),$base.'/'),'Upload directory unavailable.');
-            $fp=@fopen($path,'xb');
-            check($fp,'Cannot create upload.');
-            $written=fwrite($fp,$bytes);
-            fclose($fp);
+            $fp=local_stream($path,'xb');
+            try{$written=$fp->fwrite($bytes);if(!$fp->fflush())$written=false;}
+            finally{unset($fp);}
             if ($written!==strlen($bytes)) {wp_delete_file($path); throw new Notice('Incomplete file write.');}
             check(local_permissions($path,0644) && hash_file('sha256',$path)===$a['hash'],'Verify upload permissions and content.');
         }
@@ -1418,9 +1435,8 @@ function operation($input) {
         return 'Incoming transfers disabled.';
     }
     if ($action==='upload') {
-        $f=$_FILES['release']??[];
-        check(($f['error']??1)===UPLOAD_ERR_OK && is_uploaded_file($f['tmp_name']) && $f['size']<=MAX_BODY+129,'Select a signed SiteBridge release within your PHP upload limit.');
-        $file=file_get_contents($f['tmp_name']);
+        $file=file_get_contents(uploaded_path('release',MAX_BODY+129),false,null,0,MAX_BODY+130);
+        check(is_string($file) && strlen($file)>129 && strlen($file)<=MAX_BODY+129 && $file[128]==="\n",'Invalid signed release.');
         $req=new \WP_REST_Request('POST','/sitebridge/v1/inbox');
         $req->set_header('x-sitebridge',substr($file,0,128));
         $req->set_body(substr($file,129));
@@ -1496,9 +1512,9 @@ function operation($input) {
     throw new Notice('Invalid action.');
 }
 add_action('admin_init',static function(){
-    if(($GLOBALS['pagenow']??'')==='tools.php' && ($_GET['page']??'')===PAGE && admin_ok()){
+    if(($GLOBALS['pagenow']??'')==='tools.php' && sanitize_key(wp_unslash($_GET['page']??''))===PAGE && admin_ok()){
         $url=admin_url_for(sanitize_key(wp_unslash($_GET['tab']??'overview')));
-        if(($_GET['restore']??'')==='replace')$url=add_query_arg('restore','replace',$url);
+        if(sanitize_key(wp_unslash($_GET['restore']??''))==='replace')$url=add_query_arg('restore','replace',$url);
         wp_safe_redirect($url);exit;
     }
 });
@@ -1506,6 +1522,7 @@ function admin_url_for($tab) { return admin_url('admin.php?page='.PAGE.'&tab='.$
 add_action('admin_post_sbd_manage',static function(){
     if (!admin_ok())wp_die('Access denied.',403);
     check_admin_referer('sbd_manage');
+    if(sanitize_key(wp_unslash($_SERVER['REQUEST_METHOD']??''))!=='post')wp_die('POST required.',405);
     diagnostics();
     $input=wp_unslash($_POST);
     $tab=sanitize_key($input['tab']??'send');
@@ -1525,11 +1542,10 @@ add_action('admin_post_sbd_manage',static function(){
             unset($asset);
             [$body,$sig]=envelope('file',['package'=>$pkg]);
             event('Exported signed release for '.count($pkg['rows']).' items.');
-            nocache_headers();
-            header('Content-Type: application/octet-stream');
-            header('Content-Disposition: attachment; filename="sitebridge-'.gmdate('Ymd-His').'.sbd"');
-            // The attachment signature covers the exact bytes. HTML escaping would invalidate it.
-            echo $sig."\n".$body;exit;
+            $attachment=new \SplTempFileObject(0);
+            check($attachment->fwrite($sig."\n")===129 && $attachment->fwrite($body)===strlen($body)
+                && $attachment->fflush() && $attachment->fseek(0)===0,'Unable to prepare signed release.');
+            send_attachment($attachment,129+strlen($body),'sbd');
         } catch(\Throwable $e){wp_die(esc_html(problem($e)));}
     }
     $level=ob_get_level();
@@ -1547,8 +1563,8 @@ add_action('admin_post_sbd_manage',static function(){
     wp_safe_redirect($redirect);exit;
 });
 add_filter('submenu_file',static function($selected){
-    if(($_GET['page']??'')!==PAGE)return $selected;
-    foreach(sb_navigation() as $key=>$item)if(in_array($_GET['tab']??'overview',$item[1],true))
+    if(sanitize_key(wp_unslash($_GET['page']??''))!==PAGE)return $selected;
+    foreach(sb_navigation() as $key=>$item)if(in_array(sanitize_key(wp_unslash($_GET['tab']??'overview')),$item[1],true))
         return $key==='overview'?PAGE:'admin.php?page='.PAGE.'&tab='.$key;
     return $selected;
 });
@@ -1813,8 +1829,8 @@ HTML;
         echo '<p>'.esc_html('SiteBridge '.VER.' · PHP '.PHP_VERSION.' · MySQL-compatible server '.$wpdb->db_version().' · WordPress '.get_bloginfo('version').' · Elementor '.(defined('ELEMENTOR_VERSION')?ELEMENTOR_VERSION:'inactive')).'</p>';
         echo '<p>Signing '.(function_exists('sodium_crypto_sign_detached')?'available':'unavailable').' · PHP memory '.esc_html(ini_get('memory_limit')).' · POST limit '.esc_html(ini_get('post_max_size')).'</p>';
         form('debug',$tab);submit(opt('debug',0)>time()?'Disable diagnostics':'Enable diagnostics for one hour');
-        echo '<div class="list"><table class="widefat striped"><thead><tr><th>UTC</th><th>User ID</th><th>Event</th><th>PHP / DB / WP</th></tr></thead><tbody>';
-        foreach(opt('log') as [$when,$user,$msg,$bad,$php,$db,$wp])echo '<tr><td>'.esc_html($when).'</td><td>'.(int)$user.'</td><td>'.esc_html(($bad?'⚠ ':'').$msg).'</td><td>'.esc_html("$php / $db / $wp").'</td></tr>';
+        echo '<div class="list"><table class="widefat striped"><thead><tr><th>UTC</th><th>Event</th><th>PHP / DB / WP</th></tr></thead><tbody>';
+        foreach(opt('log') as [$when,,$msg,$bad,$php,$db,$wp])echo '<tr><td>'.esc_html($when).'</td><td>'.esc_html(($bad?'⚠ ':'').$msg).'</td><td>'.esc_html("$php / $db / $wp").'</td></tr>';
         echo '</tbody></table></div>';
         form('clear',$tab);submit('Clear log',false,false);echo '</section>';
     }

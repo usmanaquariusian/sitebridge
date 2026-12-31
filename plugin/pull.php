@@ -64,11 +64,9 @@ function pull_blob($c,$token,$sha){
 }
 function pull_swap($path,$expected,$bytes){
     check(!is_link($path) && is_file($path) && wp_is_writable(dirname($path)) && hash_file('sha256',$path)===$expected,'A file changed or is not writable. Refresh before pulling.');
-    $temp=dirname($path).'/.sbd-'.bin2hex(random_bytes(12)).'.php';
-    try{
-        check(file_put_contents($temp,$bytes,LOCK_EX)===strlen($bytes) && local_permissions($temp,fileperms($path)&0777) && hash_file('sha256',$path)===$expected && rename($temp,$path),'Could not replace a file safely.');
-        if(function_exists('opcache_invalidate'))opcache_invalidate($path,true);
-    }finally{if(is_file($temp))wp_delete_file($temp);}
+    replace_install($path,$expected,hash('sha256',$bytes),fileperms($path)&0777,static function($out)use($bytes){
+        check($out->fwrite($bytes)===strlen($bytes),'Incomplete code write.');
+    });
 }
 function pull_reverse($job){
     check($job && $job['before']['site']===site(),'No matching recovery point.');

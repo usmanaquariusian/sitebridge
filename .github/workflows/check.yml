@@ -18,6 +18,11 @@ jobs:
         run: python3 tests/check-stream.py
       - name: Check source and build both ZIPs
         run: python3 build.py
+      - name: Check privacy, multisite guard and recovery
+        run: |
+          python3 tests/check-package.py
+          php tests/multisite.php
+          python3 tests/check-receiver.py
       - name: Keep packages for review
         uses: actions/upload-artifact@v4
         with:

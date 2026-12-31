@@ -1,6 +1,18 @@
 # SiteBridge workflow and recovery guide
 
-**5.3.0 test build**. The stable tag remains v4.1.0. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.3.2 review build**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## 5.3.2 privacy and pairing
+
+Use single-site WordPress. On multisite the plugin displays an administrator warning and registers no deployment handlers. A pending request cannot be renewed by the same sender and key until declined or expired. Use the original code in Settings or wait 30 minutes. Verify the sender over a separate trusted channel.
+
+Review Settings → Privacy. Clear old diagnostics after upgrading. Logging a new event removes legacy actor IDs from the retained log. Delete obsolete archives, releases and keys on each host according to your retention policy. Keep the application source repository separate from private website repositories.
+
+## 5.3.1 transfer and recovery checks
+
+Use matching versions for ongoing content transfers. Version 5.3.1 accepts earlier supported backups. Keep sufficient private temporary disk space for the archive, upload fragments and replacement files. Upload fragments are verified against the original file size and the signed-in session. If a fragment fails or your session expires, start the import again. Never replay a final restore without first checking the active site and its recovery status.
+
+Manual code pulls and existing-site restores use a verified same-directory file swap. Hosting must allow direct file operations and atomic replacement. Pause concurrent writes. If a file has changed, review it and take another backup before proceeding. Older WordPress versions may return no deletion status, so the receiver verifies removal before declaring rollback complete. See the [verification notes](docs/testing-5.3.1.md).
 
 ## Guided setup
 
@@ -22,9 +34,9 @@ Home shows the configured connection types. Standard verifies the outgoing site 
 6. Changes → Content lists local edits. All content lists eligible items, including synchronized records. Send up to 20 for approval under Notifications. Database is a read-only comparison of selected settings, table structures and native version markers. It cannot copy raw row edits or undo database migrations.
 7. File rollback needs the unmodified current version and an intact private temporary ZIP. Only the latest successful plugin update is retained. Host cleanup or container recreation can remove it. Keep independent backups. A failed health check attempts automatic file recovery. A fatal error, outage, inaccessible administrator or irreversible database upgrade may require host-level recovery. Reverting a branch does not undo an applied plugin or database change. Decline corresponding pending requests on the receiver.
 
-## Migration compatibility in 5.3.0
+## Migration compatibility in 5.3.2
 
-Single-site only. Use separate databases, identical WordPress core versions and matching table prefixes. The 5.3.0 receiver accepts 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1 and 5.3.0 backups. Choose staging, development or local for the destination. Keep production protected.
+Single-site only. Use separate databases, identical WordPress core versions and matching table prefixes. The 5.3.2 receiver accepts 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1, 5.3.0 through 5.3.2 backups. Choose staging, development or local for the destination. Keep production protected.
 
 Check HTTPS admin access outside localhost, administrator installation rights, PHP 8.1 or later with mysqli, OpenSSL, Sodium and zlib, private temporary storage, writable content paths, working loopback, and enough time and space for both copies. Use compatible SQL engines, collations and table definitions. Views, triggers, foreign keys, generated columns and unusual table definitions can block migration. The encoded record limit is 16 MiB. Supply separate plans for offloaded media, custom content outside exported roots, configuration, licenses, core and server rules. Test third-party plugins and serialized data on an isolated copy.
 
@@ -45,7 +57,7 @@ If recovery reports a changed file, review the relative path, pause edits or bac
 ## Replace an existing staging site
 
 1. Keep staging private and stop outside writes. Take and verify an independent database and filesystem backup. Allow enough storage for the encrypted upload, staged files, old database and recovery records. Configure WP_ENVIRONMENT_TYPE as staging on the actual test host. Disable external object caching, real payments, emails, scheduled jobs and webhooks. Never relabel a live site.
-2. Install standalone 5.3.0 on the receiver. It accepts the original 5.0.2 .sbc format with its matching private key. WordPress version and database prefix must match. The source URL must differ. Existing paired sites are supported. Resolve pending deployments first.
+2. Install standalone 5.3.2 on the receiver. It accepts the original 5.0.2 .sbc format with its matching private key. WordPress version and database prefix must match. The source URL must differ. Existing paired sites are supported. Resolve pending deployments first.
 3. Open Site copy and choose Replace existing website. Verify the target, enter REPLACE and the full URL, select the backup and key, confirm isolation and submit. Keep this tab open. Sign back in with the source administrator. This replaces users, posts, settings, orders and other prefixed tables. It does not merge newer data. URLs are rewritten and destination configuration is retained. The matching incoming trust is retained. Reauthorize outbound connections separately.
 4. The plugin reads the archive into staged tables and private temporary storage. Incoming matching paths are replaced when different. Files absent from the archive stay on disk, so review stale plugins, uploads and MU files. Linked or conflicting read-only paths block replacement. It keeps the old tables outside the active prefix and a separate table of prior file bytes. Secure these as sensitive data.
 5. Check site health, accounts, content, assets and environment-specific integrations. To reverse, isolate writes again, open Rollback, expand Roll back website, enter the exact address and ROLL BACK and confirm. It switches back to the old users and database. Later transactions stop being live. Later file conflicts and schema changes may require host intervention. Retained tables are not automatically purged.

@@ -77,9 +77,23 @@ try{
   $wpdb->query("INSERT INTO wp_sample VALUES(5,UNHEX('00FF40'),'trigger')");
   wp_insert_post(['post_title'=>'Local demo','post_type'=>'page','post_status'=>'publish','post_content'=>$url.'/wp-content/uploads/test.jpg']);
   file_put_contents($root.'/uploads/test.jpg',random_bytes(1300000));
+  if(getenv('SB_LARGE_TEST')==='1'){
+   expect5(PHP_INT_SIZE===8 && disk_free_space($root)>24*1024**3,'large test requires 24 GiB free');
+   $large=new SplFileObject($root.'/uploads/large.bin','xb');
+   $hash=hash_init('sha256');
+   $zeros=str_repeat("\0",1048576);
+   for($n=0;$n<5120;$n++){
+    $block=$n%5===0?random_bytes(1048576):$zeros;
+    hash_update($hash,$block);
+    expect5($large->fwrite($block)===1048576,'large source write');
+   }
+   unset($large,$block,$zeros);
+   update_option('large_sha',hash_final($hash));
+   file_put_contents($root.'/uploads/after-large.txt','large boundary');
+  }
   mkdir($root.'/uploads/elementor/css',0777,true);
   file_put_contents($root.'/uploads/elementor/css/post-7.css','source CSS');
-  $f=fopen($path,'wb');D\copy_export($f,$key);fclose($f);echo 'export ok '.filesize($path)."\n";
+  $f=new SplFileObject($path,'xb');D\copy_export($f,$key);unset($f);echo 'export ok '.filesize($path)."\n";
  }elseif($mode==='target'){
 
   if(getenv('SB_TEST_SOFTWARE')==='1'){
@@ -87,6 +101,21 @@ try{
    exit(0);
   }
   require __DIR__.'/guide.php';
+  foreach(['-1','+2','1e6',[],null,'9223372036854775808','1.5'] as $invalid)
+   blocked5(fn()=>D\copy_number($invalid),'Invalid upload position');
+  expect5(D\copy_number('0')===0 && D\copy_number('4194304')===4194304,'valid upload numbers');
+  blocked5(fn()=>D\validated_upload(['error'=>0,'tmp_name'=>$style,'size'=>filesize($style)],PHP_INT_MAX),'complete upload');
+  $originalBytes=file_get_contents($style);
+  $original=hash('sha256',$originalBytes);
+  blocked5(fn()=>D\replace_install($style,$original,hash('sha256','expected'),0644,static fn($out)=>$out->fwrite('short')),'replacement failed');
+  expect5(hash_file('sha256',$style)===$original && !glob(dirname($style).'/.sb-*.php'),'rejected replacement cleanup');
+  blocked5(fn()=>D\replace_install($style,$original,hash('sha256','new'),0644,static function($out)use($style){
+    $out->fwrite('new');
+    file_put_contents($style,'concurrent');
+  }),'replacement failed');
+  expect5(file_get_contents($style)==='concurrent' && !glob(dirname($style).'/.sb-*.php'),'preserve concurrent edits');
+  file_put_contents($style,$originalBytes);
+  echo "Upload checks and failed swap passed\n";
   D\copy_fresh();echo "fresh install ok\n";
   foreach(['overview','export','copy','github','history','connections','changes','setup','gitsettings','content','plugins','database','checks','log','inbox'] as $tab){
    $_GET['tab']=$tab;ob_start();D\screen();$view=ob_get_clean();
@@ -96,6 +125,20 @@ try{
    if(getenv('SB_TEST_VIEWS') && in_array($tab,['copy','overview','github']))file_put_contents(sys_get_temp_dir().'/sbd5-'.$tab.'.html',preg_replace('/[a-f0-9]{64}/','samplekey',$view));
   }
   echo "screens ok\n";
+ }elseif($mode==='large' && getenv('SB_LARGE_TEST')==='1'){
+  $archive=new SplFileObject($path,'rb');
+  $length=$archive->fstat()['size'];
+  expect5($length>1024**3,'large archive length');
+  $id='';
+  for($offset=0;$offset<$length;$offset+=strlen($block)){
+   $block=$archive->fread(4194304);
+   expect5(is_string($block) && $block!=='','large upload block');
+   $id=D\copy_part($id,$offset,$length,$block);
+  }
+  unset($block,$archive);
+  echo D\copy_finish($id,$key)."\n";
+  expect5(!file_exists(D\copy_part_path($id)),'large upload cleanup');
+  echo 'Large archive OK, bytes '.$length.', peak PHP bytes '.memory_get_peak_usage(true)."\n";
  }elseif($mode==='populated'){
   $wpdb->query("CREATE TABLE wp_dest_only (id int PRIMARY KEY) ENGINE=InnoDB");
   $wpdb->query("INSERT INTO wp_dest_only VALUES(42)");
@@ -115,8 +158,8 @@ try{
   blocked5(fn()=>D\replace_mode(array_merge($approve,['phrase'=>'wrong'])),'Confirm isolation');
   blocked5(fn()=>D\replace_mode(array_merge($approve,['address'=>'https://unrelated.test'])),'Confirm isolation');
   expect5(D\replace_mode($approve),'confirmation');
-  blocked5(fn()=>D\copy_import(fopen($path,'rb'),$key),'unpaired');
-  $restore=static fn()=>D\copy_import(fopen($path,'rb'),$key,true);
+  blocked5(fn()=>D\copy_import(new SplFileObject($path,'rb'),$key),'unpaired');
+  $restore=static fn()=>D\copy_import(new SplFileObject($path,'rb'),$key,true);
   $css=$root.'/uploads/elementor/css/post-7.css';
   mkdir(dirname($css),0777,true);
   add_filter('pre_http_request',static function($v,$args,$url)use($css){
@@ -194,9 +237,9 @@ try{
   expect5(hash_file('sha256',$root.'/uploads/test.jpg')===file_get_contents($root.'/uploads/orig.sha') && !is_file(dirname($style).'/index.php') && file_get_contents($style)==='/* destination style */','restored files');
   echo "populated site rollback verified\n";
  }elseif($mode==='restore'){
-  $run=static fn()=>D\copy_import(fopen($path,'rb'),$key);
-  blocked5(fn()=>D\copy_import(fopen($path,'rb'),str_repeat('0',64)),'Wrong backup key');
-  $test=tmpfile();fwrite($test,substr(file_get_contents($path),0,-18));rewind($test);
+  $run=static fn()=>D\copy_import(new SplFileObject($path,'rb'),$key);
+  blocked5(fn()=>D\copy_import(new SplFileObject($path,'rb'),str_repeat('0',64)),'Wrong backup key');
+  $test=new SplTempFileObject(0);$test->fwrite(substr(file_get_contents($path),0,-18));$test->rewind();
   blocked5(fn()=>D\copy_import($test,$key),'Incomplete backup');
   expect5(!file_exists($root.'/uploads/test.jpg'),'partial file');
   $bad=true;
@@ -222,6 +265,11 @@ try{
   expect5($wpdb->get_var('SELECT HEX(rawdata) FROM wp_sample')==='00FF40','binary');
   expect5($wpdb->get_var("SELECT kind FROM wp_sample")==='trigger','enum migration');
   blocked5(fn()=>D\copy_schema('example','CREATE TABLE '.chr(96).'example'.chr(96).' (n int) ENGINE=InnoDB TRIGGER'),'Unsupported table definition');
+  if(getenv('SB_LARGE_TEST')==='1'){
+   expect5(filesize($root.'/uploads/large.bin')===5*1024**3 && hash_file('sha256',$root.'/uploads/large.bin')===get_option('large_sha'),'large media digest');
+   expect5(file_get_contents($root.'/uploads/after-large.txt')==='large boundary','other media');
+   echo "5 GiB verified OK\n";
+  }
   expect5(filesize($root.'/uploads/test.jpg')===1300000,'media');
   blocked5(fn()=>D\copy_fresh(),'clean installation');
   echo "database, files, URLs and identity OK\n";

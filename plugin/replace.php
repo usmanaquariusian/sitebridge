@@ -62,8 +62,7 @@ final class ReplaceFiles {
     private $roots;
     function __construct(){
         $this->roots=copy_roots();
-        $this->stream=tmpfile();
-        check($this->stream!==false,'Temporary storage unavailable.');
+        $this->stream=new \SplTempFileObject(0);
     }
     function stage($archive,$data){
         [$area,$name,$size]=$data;
@@ -74,14 +73,15 @@ final class ReplaceFiles {
         // Still consume and authenticate all archive blocks, including older archives.
         $generated=replace_generated_css($area,$name);
         $old=$generated?null:replace_hash($path);
-        $offset=ftell($this->stream);
+        $offset=$this->stream->ftell();
+        check(is_int($offset) && $offset>=0,'Cannot determine the staged file position.');
         $remaining=$size;
         $hash=hash_init('sha256');
         while($remaining>0){
             [$tag,$bytes]=$archive->next();
             check($tag==='B' && strlen($bytes)>0 && strlen($bytes)<=$remaining,'Invalid file block.');
             hash_update($hash,$bytes);
-            check(fwrite($this->stream,$bytes)===strlen($bytes),'Insufficient temporary storage.');
+            check($this->stream->fwrite($bytes)===strlen($bytes),'Insufficient temporary storage.');
             $remaining-=strlen($bytes);
         }
         $new=hash_final($hash);
@@ -91,14 +91,14 @@ final class ReplaceFiles {
         if($new!==$old && $old!==null && $area==='mu' && $size>0 && $size<=4194304
             && preg_match('/\.(php|css|js|html|twig|scss|txt|json)$/i',$name)
             && !wp_is_writable(dirname($path)) && filesize($path)<=4194304){
-            check(fseek($this->stream,$offset)===0,'Cannot read staged source.');
-            $source=stream_get_contents($this->stream,$size);
+            check($this->stream->fseek($offset)===0,'Cannot read staged source.');
+            $source=$this->stream->fread($size);
             $target=file_get_contents($path,false,null,0,4194305);
             $same=is_string($source) && strlen($source)===$size && is_string($target)
                 && hash('sha256',$target)===$old && replace_same_text($source,$target);
         }
         if($generated || $new===$old || $same){
-            check(fseek($this->stream,$offset)===0,'Cannot rewind temporary storage.');
+            check($this->stream->fseek($offset)===0,'Cannot rewind temporary storage.');
             return;
         }
         $parent=dirname($path);
@@ -119,39 +119,45 @@ final class ReplaceFiles {
             clearstatcache(true,$path);
             check(replace_hash($path)===$change['old'],'File changed while preparing recovery. Pause writes and retry. File '.$label);
             if($change['old']===null)continue;
-            $in=fopen($path,'rb');
-            check($in!==false,'Cannot back up an existing file.');
+            $in=local_stream($path,'rb');
             $hash=hash_init('sha256');
             try{
-                for($n=0;!feof($in);$n++){
-                    $block=fread($in,524288);
+                for($n=0;!$in->eof();$n++){
+                    $block=$in->fread(524288);
                     check($block!==false,'File backup read failed.');
                     if($block==='')break;
                     hash_update($hash,$block);
                     check($insert->execute([$i,$n,$block]),'Cannot save a file recovery block.');
                 }
-            }finally{fclose($in);}
+            }finally{unset($in);}
             check(hash_final($hash)===$change['old'],'File changed during recovery backup. Pause writes and retry. File '.$label);
         }
     }
     function apply(){
         foreach($this->changes as $ch){
             $path=replace_path($ch['area'],$ch['name'],$this->roots);
-            check(fseek($this->stream,$ch['offset'])===0,'Cannot read staged data.');
+            check($this->stream->fseek($ch['offset'])===0,'Cannot read staged data.');
             replace_install($path,$ch['old'],$ch['new'],$ch['mode'],function($out)use($ch){
-                check(stream_copy_to_stream($this->stream,$out,$ch['size'])===$ch['size'],'File write failed.');
+                for($left=$ch['size'];$left>0;$left-=strlen($block)){
+                    $block=$this->stream->fread(min($left,524288));
+                    check(is_string($block) && $block!=='' && $out->fwrite($block)===strlen($block),'File write failed.');
+                }
             });
         }
     }
 }
 function replace_install($path,$from,$to,$mode,$writer){
     check(wp_mkdir_p(dirname($path)) && replace_hash($path)===$from,'File changed before installation. Check '.basename($path));
+    check(!is_link($path),'Linked destinations cannot be replaced.');
     $tmp=dirname($path).'/.sb-'.bin2hex(random_bytes(16)).'.php';
-    $out=fopen($tmp,'xb');
-    check($out!==false,'Destination is not writable.');
+    $out=local_stream($tmp,'xb');
     try{
-        try{$writer($out);}finally{fclose($out);}
-        check(replace_hash($tmp)===$to && local_permissions($tmp,$mode) && replace_hash($path)===$from && rename($tmp,$path),'File replacement failed.');
+        try{$writer($out);check($out->fflush(),'File flush failed.');}finally{unset($out);}
+        clearstatcache(true,$path);
+        check(!is_link($tmp) && !is_link($path) && replace_hash($tmp)===$to && local_permissions($tmp,$mode)
+            && replace_hash($path)===$from,'File replacement failed.');
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomic same-directory swap. WP_Filesystem_Direct::move deletes the current file before replacing it.
+        check(rename($tmp,$path),'File replacement failed.');
         if(function_exists('opcache_invalidate'))opcache_invalidate($path,true);
     }finally{if(is_file($tmp))wp_delete_file($tmp);}
 }
@@ -167,7 +173,11 @@ function replace_reverse_files($id,$changes){
         $path=replace_path($ch['area'],$ch['name'],$roots);
         if(replace_hash($path)===$ch['old'])continue;
         if($ch['old']===null){
-            check(replace_hash($path)===$ch['new'] && wp_delete_file($path),'Cannot remove an imported file.');
+            check(!is_link($path) && replace_hash($path)===$ch['new'],'Imported file changed before rollback.');
+            // Older WordPress versions return void. Verify the filesystem after deletion.
+            wp_delete_file($path);
+            clearstatcache(true,$path);
+            check(!file_exists($path) && !is_link($path),'Cannot remove an imported file.');
             if(function_exists('opcache_invalidate'))opcache_invalidate($path,true);
         }else{
             replace_install($path,$ch['new'],$ch['old'],$ch['mode'],static function($out)use($read,$index){
@@ -175,7 +185,7 @@ function replace_reverse_files($id,$changes){
                     check($read->execute([$index,$n]),'Cannot read recovery storage.');
                     $record=$read->get_result()->fetch_row();
                     if(!$record)break;
-                    check(fwrite($out,$record[0])===strlen($record[0]),'Cannot restore file.');
+                    check($out->fwrite($record[0])===strlen($record[0]),'Cannot restore file.');
                 }
             });
         }

@@ -139,7 +139,7 @@ function sb_site_recovery(){
 }
 function copy_page(){
     try{copy_access();}catch(\Throwable $e){box('Import unavailable',problem($e));echo '</section>';return;}
-    $replacing=($_GET['restore']??'')==='replace';
+    $replacing=sanitize_key(wp_unslash($_GET['restore']??''))==='replace';
     box('Import site','Choose a destination type. Only use backups you created and trust.');
     echo <<<'HTML'
 <style>

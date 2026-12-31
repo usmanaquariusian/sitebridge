@@ -6,7 +6,7 @@ defined('ABSPATH') || exit;
 final class CopyStream {
     private $state;
     function __construct(private $file,string $key,bool $writing) {
-        check(is_resource($file) && preg_match('/^[a-f0-9]{64}$/D',$key),'Enter the 64-character backup key.');
+        check($file instanceof \SplFileObject && preg_match('/^[a-f0-9]{64}$/D',$key),'Enter the 64-character backup key.');
         if($writing){
             [$this->state,$header]=sodium_crypto_secretstream_xchacha20poly1305_init_push(hex2bin($key));
             $this->write("SBC1".$header);
@@ -16,12 +16,12 @@ final class CopyStream {
         }
     }
     private function write($s){
-        check(fwrite($this->file,$s)===strlen($s),'Backup storage is full.');
+        check($this->file->fwrite($s)===strlen($s),'Backup storage is full.');
     }
     private function read($n){
         $s='';
         while(strlen($s)<$n){
-            $part=fread($this->file,$n-strlen($s));
+            $part=$this->file->fread($n-strlen($s));
             check($part!==false && $part!=='','Incomplete backup.');
             $s.=$part;
         }
@@ -40,7 +40,7 @@ final class CopyStream {
         check(is_array($block),'Wrong backup key or damaged file.');
         $raw=gzinflate($block[0],16777216);
         check(is_string($raw) && $raw!=='' && $block[1]===($raw[0]==='Z'?3:0),'Invalid backup record.');
-        if($raw[0]==='Z')check(fread($this->file,1)==='','Unexpected trailing data.');
+        if($raw[0]==='Z')check($this->file->fread(1)==='','Unexpected trailing data.');
         return [$raw[0],$raw[0]==='B'?substr($raw,1):json_decode(substr($raw,1),true,512,JSON_THROW_ON_ERROR)];
     }
 }
@@ -92,22 +92,22 @@ function copy_export($file,$key){
     $stream->put('H',['version'=>VER,'wp'=>get_bloginfo('version'),'prefix'=>$wpdb->prefix,'home'=>site(),'url'=>site_url(),'uploads'=>wp_get_upload_dir()['baseurl'],'path'=>wp_normalize_path(ABSPATH),'tables'=>$tables]);
     $rows=$files=0;
     foreach($tables as $table){
-        $id=chr(96).$table.chr(96);
         $ddl=$wpdb->get_row($wpdb->prepare('SHOW CREATE TABLE %i',$table),ARRAY_N);
         check($ddl && copy_schema($table,$ddl[1]),'Cannot read database structure.');
         $stream->put('T',[$table,$ddl[1]]);
-        $result=mysqli_query($wpdb->dbh,"SELECT * FROM $id",MYSQLI_USE_RESULT);
+        // Stream a single table on the same connection. A buffered result can exhaust PHP memory.
+        $result=$wpdb->dbh->query($wpdb->prepare('SELECT * FROM %i',$table),MYSQLI_USE_RESULT);
         check($result!==false,'Cannot read '.$table);
         try{
-            foreach(mysqli_fetch_fields($result) as $field)check(preg_match('/^[a-zA-Z0-9_]+$/D',$field->name),'Unsupported column in '.$table);
-            while($row=mysqli_fetch_assoc($result)){
+            foreach($result->fetch_fields() as $field)check(preg_match('/^[a-zA-Z0-9_]+$/D',$field->name),'Unsupported column in '.$table);
+            while($row=$result->fetch_assoc()){
                 if($table===$wpdb->options && preg_match('/^(?:sbd_|_(?:site_)?transient_|cron$|rewrite_rules$)/',$row['option_name']))continue;
                 if($table===$wpdb->usermeta && in_array($row['meta_key'],['session_tokens','_application_passwords'],true))continue;
                 $stream->put('R',array_map(static fn($v)=>$v===null?null:base64_encode($v),$row));
                 ++$rows;
             }
             check(!$wpdb->dbh->errno,'Unable to finish reading '.$table);
-        }finally{mysqli_free_result($result);}
+        }finally{$result->free();}
     }
     foreach(copy_roots() as $area=>$dir){
         if(!is_dir($dir))continue;
@@ -125,23 +125,22 @@ function copy_export($file,$key){
             copy_path($name);
             $left=$item->getSize();
             $stream->put('F',[$area,$name,$left]);
-            $f=fopen($item->getPathname(),'rb');
-            check($f!==false,'Cannot read a source file.');
+            $f=local_stream($item->getPathname(),'rb');
             try{
                 while($left>0){
-                    $bytes=fread($f,min(1048576,$left));
+                    $bytes=$f->fread(min(1048576,$left));
                     check($bytes!==false && $bytes!=='','A source file changed. Export again.');
                     $stream->put('B',$bytes);
                     $left-=strlen($bytes);
                 }
-                check(fread($f,1)==='','A source file grew. Export again.');
-            }finally{fclose($f);}
+                check($f->fread(1)==='','A source file grew. Export again.');
+            }finally{unset($f);}
             ++$files;
         }
     }
     check($files>0,'No content files found.');
     $stream->put('Z',[$rows,$files]);
-    check(fflush($file),'Cannot flush the backup.');
+    check($file->fflush(),'Cannot flush the backup.');
 }
 function copy_fresh(){
     global $wpdb;
@@ -210,8 +209,7 @@ function copy_write_file($stream,$data,&$created){
     $hash=hash_init('sha256');
     $f=null;
     if(!$exists){
-        $f=fopen($path,'xb');
-        check($f!==false,'Cannot create '.$name);
+        $f=local_stream($path,'xb');
         $created[]=$path;
     }
     try{
@@ -219,10 +217,11 @@ function copy_write_file($stream,$data,&$created){
             [$tag,$bytes]=$stream->next();
             check($tag==='B' && strlen($bytes)>0 && strlen($bytes)<=$size,'Invalid file block.');
             hash_update($hash,$bytes);
-            if($f)check(fwrite($f,$bytes)===strlen($bytes),'Cannot write '.$name);
+            if($f)check($f->fwrite($bytes)===strlen($bytes),'Cannot write '.$name);
             $size-=strlen($bytes);
         }
-    }finally{if($f)fclose($f);}
+        if($f)check($f->fflush(),'Cannot finish writing the imported file.');
+    }finally{unset($f);}
     check(is_file($path) && hash_file('sha256',$path)===hash_final($hash),'Existing file differs or could not be verified. Check '.$area.'/'.$name);
 }
 function copy_probe($phase){
@@ -236,7 +235,7 @@ function copy_import($file,$key,$replace=false){
     $writing=false;$snapshot=false;$transaction=false;
     $s=new CopyStream($file,$key,false);
     [$type,$h]=$s->next();
-    check($type==='H' && in_array($h['version']??'',[VER,'5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1 or 5.3.0 backup from a different URL with matching WordPress version and table prefix.');
+    check($type==='H' && in_array($h['version']??'',[VER,'5.3.1','5.3.0','5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1, 5.3.0, 5.3.1 or 5.3.2 backup from a different URL with matching WordPress version and table prefix.');
     check(!array_diff($replace?$wpdb->tables('all'):$old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
     // Homepage requests can rebuild files. Warm up before recording any destination hashes.
     if($batch)copy_probe('Before restore. No site changes applied');
@@ -251,7 +250,7 @@ function copy_import($file,$key,$replace=false){
     $sqlMode=$wpdb->get_var('SELECT @@SESSION.sql_mode');
     $conn=$wpdb->dbh;
     $run=static function($sql)use($conn){
-        check(mysqli_query($conn,$sql)===true,'Database operation failed. Check permissions and schema compatibility.');
+        check($conn->query($sql)===true,'Database operation failed. Check permissions and schema compatibility.');
     };
     try{
         $run("SET SESSION sql_mode='NO_AUTO_VALUE_ON_ZERO,STRICT_ALL_TABLES'");
@@ -328,18 +327,25 @@ function copy_import($file,$key,$replace=false){
         if(is_string($sqlMode) && preg_match('/^[A-Z0-9_,]*$/D',$sqlMode))$run("SET SESSION sql_mode='$sqlMode'");
     }
 }
+// Long admin exports and restores may exceed the default limit. Respect disabled host functions.
+function extend_transfer_time(){
+    if(function_exists('set_time_limit'))set_time_limit(0);
+}
 function copy_download($input){
     copy_access();
     check(!empty($input['confirm']),'Confirm you saved your backup key.');
-    if(function_exists('set_time_limit'))set_time_limit(0);
-    $file=tmpfile();
-    check($file!==false,'Private temporary storage unavailable.');
+    extend_transfer_time();
+    $file=new \SplTempFileObject(0);
     lock_call(static fn()=>copy_export($file,trim($input['key']??'')));
     copy_stream_download($file);
 }
 function copy_stream_download($file){
-    $length=fstat($file)['size']??0;
-    check($length>28 && rewind($file) && fread($file,4)==='SBC1' && rewind($file),'The temporary archive is incomplete.');
+    $length=$file->fstat()['size']??0;
+    check($length>28 && $file->fseek(0)===0 && $file->fread(4)==='SBC1' && $file->fseek(0)===0,'The temporary archive is incomplete.');
+    send_attachment($file,$length,'sbc');
+}
+function send_attachment(\SplFileObject $file,int $length,string $extension){
+    check(in_array($extension,['sbc','sbd'],true) && $length>0 && $file->fstat()['size']===$length && $file->fseek(0)===0,'Incomplete download.');
     // A page buffer can accumulate even small chunks and duplicate the archive on shutdown.
     foreach(ob_get_status(true) as $buffer){
         check(($buffer['flags'] & PHP_OUTPUT_HANDLER_REMOVABLE)!==0,'An output handler prevents streaming. Disable page buffering for admin-post.php.');
@@ -354,32 +360,21 @@ function copy_stream_download($file){
     header('X-Accel-Buffering: no');
     header('Content-Length: '.$length);
     header('Content-Type: application/octet-stream');
-    header('Content-Disposition: attachment; filename="sitebridge-'.gmdate('Ymd-His').'.sbc"');
-    // With a fixed Content-Length the browser can detect interrupted transfers.
-    $remaining=$length;
-    while($remaining>0 && !connection_aborted()){
-        $chunk=fread($file,min(524288,$remaining));
-        if($chunk===false || $chunk==='')break;
-        // Encrypted attachment. Output must be byte-identical to the authenticated archive.
-        echo $chunk;
-        $remaining-=strlen($chunk);
-        flush();
-    }
-    fclose($file);
+    header('Content-Disposition: attachment; filename="sitebridge-'.gmdate('Ymd-His').'.' . $extension . '"');
+    // Stream the exact binary payload. Content-Length lets the browser detect truncation.
+    $file->fpassthru();
     exit;
 }
 function copy_restore($input){
     copy_access();
     check(!empty($input['confirm']) && ($input['address']??'')===site(),'Type the full destination address to confirm.');
     $replace=replace_mode($input);
+    extend_transfer_time();
     if(!empty($input['upload'])){
-        if(function_exists('set_time_limit'))set_time_limit(0);
         return copy_finish($input['upload'],trim($input['key']??''),$replace);
     }
-    $file=$_FILES['backup']??[];
-    check(($file['error']??1)===UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name']),'Select a complete backup within the upload limit.');
-    if(function_exists('set_time_limit'))set_time_limit(0);
-    return copy_import(fopen($file['tmp_name'],'rb'),trim($input['key']??''),$replace);
+    $path=uploaded_path('backup',wp_max_upload_size());
+    return copy_import(local_stream($path,'rb'),trim($input['key']??''),$replace);
 }
 
 // Upload encrypted fragments outside the webroot. The recovery key is sent only on final submit.
@@ -387,7 +382,7 @@ function copy_part_path($id){
     check(is_string($id) && preg_match('/^[a-f0-9]{48}$/D',$id),'Invalid upload reference.');
     $dir=realpath(sys_get_temp_dir());
     check($dir && wp_is_writable($dir),'Enable private temporary storage.');
-    foreach([ABSPATH,$_SERVER['DOCUMENT_ROOT']??''] as $root){
+    foreach([ABSPATH,wp_normalize_path(wp_unslash($_SERVER['DOCUMENT_ROOT']??''))] as $root){
         if(!$root || !realpath($root))continue;
         check(!str_starts_with(strtolower(wp_normalize_path($dir).'/'),strtolower(wp_normalize_path(realpath($root)).'/')),'Temporary storage must be outside the webroot.');
     }
@@ -398,12 +393,17 @@ function copy_expire($id){
     if(is_file($path) && !is_link($path))wp_delete_file($path);
 }
 add_action('sbd_expire_upload',__NAMESPACE__.'\\copy_expire');
+function copy_number($raw){
+    check(is_string($raw) && preg_match('/^(0|[1-9][0-9]{0,18})$/D',$raw)
+        && (string)(int)$raw===$raw,'Invalid upload position.');
+    return (int)$raw;
+}
 function copy_part($id,$offset,$total,$bytes){
     $slot='part_'.get_current_user_id();
     $state=opt($slot);
     $session=hash('sha256',wp_get_session_token());
     $size=strlen($bytes);
-    check($size>0 && $size<=4194304 && $total>0 && $offset>=0 && $offset+$size<=$total,'Invalid upload size.');
+    check($size>0 && $size<=4194304 && $total>0 && $offset>=0 && $offset<=$total-$size,'Invalid upload size.');
     if($offset===0){
         check($id==='' && str_starts_with($bytes,'SBC1'),'Choose a SiteBridge backup.');
         if($state)copy_expire($state['id']);
@@ -418,23 +418,34 @@ function copy_part($id,$offset,$total,$bytes){
     check(($state['id']??'')===$id && $state['total']===$total && $state['session']===$session && $state['expires']>time(),'Upload expired. Select the file again.');
     $path=copy_part_path($id);
     check(!is_link($path) && (!$offset || is_file($path)),'Temporary upload missing.');
-    $f=fopen($path,$offset?'r+b':'xb');
-    check($f!==false,'Cannot open temporary storage.');
+    $f=local_stream($path,$offset?'r+b':'xb');
     try{
         if(!$offset)check(local_permissions($path,0600),'Cannot protect temporary file.');
-        check(fseek($f,0,SEEK_END)===0 && ftell($f)===$offset && fwrite($f,$bytes)===$size,'Interrupted upload. Start again.');
-    }finally{fclose($f);}
+        check($f->fseek(0,SEEK_END)===0 && $f->ftell()===$offset && $f->fwrite($bytes)===$size && $f->fflush(),'Interrupted upload. Start again.');
+    }finally{unset($f);}
     return $id;
 }
 add_action('wp_ajax_sbd_copy_part',static function(){
     check_ajax_referer('sbd_manage');
+    if(sanitize_key(wp_unslash($_SERVER['REQUEST_METHOD']??''))!=='post')wp_send_json_error('POST required.',405);
     try{
         copy_access();
-        $part=$_FILES['part']??[];
-        check(($part['error']??1)===UPLOAD_ERR_OK && $part['size']<=4194304 && is_uploaded_file($part['tmp_name']),'Upload rejected. Check PHP and proxy limits.');
-        $id=lock_call(static function()use($part){
-            if(empty($_POST['offset']) && replace_mode(wp_unslash($_POST)))copy_probe('Upload preflight. No site changes applied');
-            return copy_part($_POST['upload']??'',(int)($_POST['offset']??-1),(int)($_POST['total']??0),file_get_contents($part['tmp_name']));
+        $path=validated_upload($_FILES['part']??null,4194304);
+        $digits=['options'=>['regexp'=>'/^(0|[1-9][0-9]{0,18})$/D']];
+        $offset=copy_number(filter_input(INPUT_POST,'offset',FILTER_VALIDATE_REGEXP,$digits));
+        $total=copy_number(filter_input(INPUT_POST,'total',FILTER_VALIDATE_REGEXP,$digits));
+        $upload=sanitize_text_field(wp_unslash($_POST['upload']??''));
+        $mode=[
+            'method'=>sanitize_key(wp_unslash($_POST['method']??'fresh')),
+            'phrase'=>sanitize_text_field(wp_unslash($_POST['phrase']??'')),
+            'address'=>esc_url_raw(wp_unslash($_POST['address']??'')),
+            'isolated'=>isset($_POST['isolated']) && '1'===sanitize_text_field(wp_unslash($_POST['isolated']))
+        ];
+        $id=lock_call(static function()use($path,$offset,$total,$upload,$mode){
+            if(!$offset && replace_mode($mode))copy_probe('Upload preflight. No site changes applied');
+            $bytes=file_get_contents($path,false,null,0,4194305);
+            check(is_string($bytes) && strlen($bytes)===filesize($path),'Incomplete upload.');
+            return copy_part($upload,$offset,$total,$bytes);
         });
         wp_send_json_success($id);
     }catch(\Throwable $e){wp_send_json_error(problem($e),400);}
@@ -446,17 +457,16 @@ function copy_finish($id,$key,$replace=false){
     $path=copy_part_path($id);
     clearstatcache(true,$path);
     check(is_file($path) && !is_link($path),'Backup is incomplete.');
-    $f=fopen($path,'rb');
-    check($f!==false,'Cannot open backup.');
+    $f=local_stream($path,'rb');
     $complete=false;
     try{
         // A path stat may still describe a previous chunk on older PHP versions.
-        check((fstat($f)['size']??null)===$state['total'],'Backup is incomplete.');
+        check(($f->fstat()['size']??null)===$state['total'],'Backup is incomplete.');
         $complete=true;
         forget($slot);
         return copy_import($f,$key,$replace);
     }finally{
-        fclose($f);
+        unset($f);
         if($complete)copy_expire($id);
     }
 }
