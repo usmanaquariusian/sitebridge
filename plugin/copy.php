@@ -234,7 +234,7 @@ function copy_import($file,$key,$replace=false){
     $writing=false;$snapshot=false;$transaction=false;
     $s=new CopyStream($file,$key,false);
     [$type,$h]=$s->next();
-    check($type==='H' && in_array($h['version']??'',[VER,'5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3 or 5.1.4 backup from a different URL with matching WordPress version and table prefix.');
+    check($type==='H' && in_array($h['version']??'',[VER,'5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4 or 5.1.5 backup from a different URL with matching WordPress version and table prefix.');
     check(!array_diff($replace?$wpdb->tables('all'):$old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
     // Homepage requests can rebuild files. Warm up before recording any destination hashes.
     if($batch)copy_probe('Before restore. No site changes applied');
@@ -441,10 +441,19 @@ function copy_finish($id,$key,$replace=false){
     $state=opt($slot);
     check($state && $state['id']===$id && $state['session']===hash('sha256',wp_get_session_token()) && $state['expires']>time(),'Upload expired.');
     $path=copy_part_path($id);
-    check(is_file($path) && !is_link($path) && filesize($path)===$state['total'],'Backup is incomplete.');
+    clearstatcache(true,$path);
+    check(is_file($path) && !is_link($path),'Backup is incomplete.');
     $f=fopen($path,'rb');
     check($f!==false,'Cannot open backup.');
-    forget($slot);
-    try{return copy_import($f,$key,$replace);}
-    finally{fclose($f);copy_expire($id);}
+    $complete=false;
+    try{
+        // A path stat may still describe a previous chunk on older PHP versions.
+        check((fstat($f)['size']??null)===$state['total'],'Backup is incomplete.');
+        $complete=true;
+        forget($slot);
+        return copy_import($f,$key,$replace);
+    }finally{
+        fclose($f);
+        if($complete)copy_expire($id);
+    }
 }

@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.1.4 test build, stable version 4.1.0 · Private development**
+**5.1.5 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,21 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.1.5 test build - 2026-12-31 - feature/site-copy-and-pull
+
+Single-process chunk tests on PHP 8.1 and 8.2 found stale path metadata. Verify size on the open stream. Regression tests truncate and complete the final chunk. Twelve disposable runs passed, covering fresh restore and populated replacement with rollback for each combination below. These used local Windows CLI, a custom prefix and test theme, a subdirectory source, a sample plugin, Unicode, empty files, nested serialized data, simulated HTTP checks and 256 MiB PHP memory. No Elementor or WooCommerce was required. See the workflow compatibility notes.
+
+| WordPress on both ends | PHP | Source → destination |
+| --- | --- | --- |
+| 6.9.4 | 8.1.33 | MySQL → MySQL |
+| 7.0 | 8.2.30 | MariaDB → MariaDB |
+| 7.0.2 | 8.3.28 | MySQL → MariaDB |
+| 7.1.5 | 8.4.15 | MariaDB → MySQL |
+| 7.2 | 8.5.0 | MySQL → MySQL |
+| 7.2 | 8.5.12 | MariaDB → MariaDB |
+
+Database servers were MySQL 8.4.7 and MariaDB 11.4.9 with compatible utf8mb4 collations. This matrix does not validate every combination, web server limits, WordPress 6.5–6.8, arbitrary custom tables or external storage. Production and multisite restores remain blocked.
 
 ### 5.1.4 test build - 2026-12-30 - feature/site-copy-and-pull
 

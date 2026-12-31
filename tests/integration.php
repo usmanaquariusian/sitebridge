@@ -15,7 +15,9 @@ define('SECURE_AUTH_SALT',hash('sha512','test-salt'.$db));
 define('DB_NAME',$db);
 define('DB_USER',getenv('SB_TEST_USER'));
 define('DB_PASSWORD',getenv('SB_TEST_PASSWORD')?:'');
-define('DB_HOST','localhost');
+$port=getenv('SB_TEST_PORT')?:'3306';
+if(!ctype_digit($port) || (int)$port<1 || (int)$port>65535)exit(2);
+define('DB_HOST',getenv('SB_TEST_PORT')?'127.0.0.1:'.$port:'localhost');
 define('DB_CHARSET','utf8mb4');
 define('DB_COLLATE','');
 define('WP_INSTALLING',true);
@@ -199,6 +201,12 @@ try{
    $id=D\copy_part($id,$i,strlen($bytes),substr($bytes,$i,524288));
    if(!$i)blocked5(fn()=>D\copy_part($id,5,strlen($bytes),'bad'),'Interrupted upload');
   }
+  $partial=D\copy_part_path($id);
+  $handle=fopen($partial,'r+b');
+  expect5(ftruncate($handle,strlen($bytes)-1),'test truncation');
+  fclose($handle);
+  blocked5(fn()=>D\copy_finish($id,$key),'Backup is incomplete');
+  file_put_contents($partial,substr($bytes,-1),FILE_APPEND);
   echo D\copy_finish($id,$key)."\n";
   expect5(!file_exists(D\copy_part_path($id)),'chunk cleanup');
  }elseif($mode==='verify'){
@@ -210,6 +218,7 @@ try{
   expect5(filesize($root.'/uploads/test.jpg')===1300000,'media');
   blocked5(fn()=>D\copy_fresh(),'clean installation');
   echo "database, files, URLs and identity OK\n";
+ if(getenv('SB_MIGRATION_ONLY'))exit(0);
  $original=file_get_contents($style);
  $remote=$original;
  $readOnly=false;
