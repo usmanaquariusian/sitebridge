@@ -10,11 +10,12 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.8.0';
+const VER = '5.9.0';
 const MANUAL_DELIVERY = true;
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/sync.php';
 require_once __DIR__.'/automation.php';
+require_once __DIR__.'/security.php';
 require_once __DIR__.'/backups.php';
 require_once __DIR__.'/replace.php';
 if(MANUAL_DELIVERY)require_once __DIR__.'/pull.php';
@@ -386,6 +387,8 @@ function gh_manifest($readonly=false){
         <button class="button button-primary">'.($readonly?'Connect production · read only':(guide_profile()?'Connect GitHub for '.esc_html(guide_profile()['role']):'Connect local or staging')).'</button></form>';
 }
 function gh_convert($state,$code){
+    check(access_allowed('gh_convert'),'GitHub configuration is restricted.');
+    security_idle();
     gh_ready();
     check(!opt('gh_app') && preg_match('/^[a-f0-9]{64}$/D',$state) && preg_match('/^[a-zA-Z0-9_-]{8,256}$/D',$code),'Invalid GitHub authorization. Start again.');
     $slot='sbd_gh_'.get_current_user_id().'_'.hash('sha256',$state);
@@ -536,6 +539,8 @@ function gh_preview($c,$token){
     foreach($paths as $name=>$path){
         if(!isset($tracked[$name])){$unknown[]=$name;continue;}
         $bytes=gh_read($path);
+        check(!security_path($name),'Remove sensitive files from the managed paths.');
+        security_scan($bytes);
         $oid=sha1('blob '.strlen($bytes)."\0".$bytes);
         if($branch==='production' && $tracked[$name]!==$oid)$different[]=$name;
         if(($files[$name]??null)!==$oid)$changed[$name]=$oid;
@@ -556,7 +561,7 @@ function gh_commit($c,$token,$head,$base,$tree,$label,$count){
     $created=gh_api($c,$token,'POST','/git/commits',['message'=>'SiteBridge '.esc_html($label).' · '.$count.' files','tree'=>$tree,'parents'=>[$head]]);
     $new=gh_oid($created['sha']??null);
     check(gh_tip($c,$token,$c['stage'])===$head,'Branch changed during review. Scan again.');
-    $ref=gh_api($c,$token,'PATCH','/git/refs/heads/'.sb_branch($c,$c['stage']),['sha'=>$new,'force'=>false]);
+    $ref=security_publish($c,static fn()=>gh_api($c,$token,'PATCH','/git/refs/heads/'.sb_branch($c,$c['stage']),['sha'=>$new,'force'=>false]));
     DeploymentRun::phase('Verification');
     check(($ref['object']['sha']??null)===$new,'Verify the branch on GitHub before retrying.');
     gh_receipt($c,$head,$base,$new,$label,$count);
@@ -778,6 +783,7 @@ function gh_execute($input){
         if($c['stage']==='production')$entry['sha']=$oid;
         else{
             $data=gh_read($paths[$name]);
+            security_scan($data);
             check(sha1('blob '.strlen($data)."\0".$data)===$oid,'Source changed during deployment.');
             check(($total+=strlen($data))<=6291456,'Split this change into smaller releases in Git.');
             $entry['content']=$data;
@@ -820,7 +826,7 @@ function gh_panel($historyOnly=false){
             }
             if(!$c['private'])echo '<p><strong>Public repository. Pushed code will be visible to everyone.</strong></p>';
             if(!$blocked && $p['changed'] && !automation_may_push($c,$p)){
-                if(automation_reviewer()===get_current_user_id())echo '<p>A different administrator must request approval for this exact preview first.</p>';
+                if(security_can_review(get_current_user_id()) && count(security_reviewers())===1)echo '<p>A different administrator must request approval for this exact preview first.</p>';
                 elseif((opt('gh_review')['expires']??0)>=time())sb_link('inbox','Review pending request');
                 else{
                     form('auto_request','github',digest([$c,$p]));
@@ -946,7 +952,7 @@ function safe_recovery($backup){
 }
 function envelope($action,$data) {
     $url=target();
-    if(!in_array($action,['scan','status'],true))$data['sourceScan']=inventory();
+    if(!in_array($action,['scan','status','reserve','release'],true))$data['sourceScan']=inventory();
     if ($action==='preview') {
         foreach($data['package']['rows'] as &$item) {
             $data['comparisons'][]=['type'=>$item['type'],'slug'=>$item['slug'],'fields'=>comparison_fields($item)];
@@ -1229,6 +1235,7 @@ function build($ids) {
         check($id>0 && current_user_can('edit_post',$id),'Cannot export this item.');
         $r=record($id);
         shape($r);
+        array_walk_recursive($r,static function($v){if(is_string($v))security_scan($v);});
         check(locate($r)===$id,'Source permalink mismatch.');
         $refs=[];
         if(has_blocks($r['content'])){
@@ -1307,9 +1314,11 @@ function accept_message($req,$offline) {
             save($bucket,$seen);
             $data=$msg['data'];
             check(!isset($data['display']),'Unexpected display data.');
+            if(!$offline && in_array($msg['action'],['reserve','release'],true))return security_lease($msg['action'],$data['token']??'');
+            if(!in_array($msg['action'],['scan','status'],true))security_idle();
             if(!$offline && $msg['action']==='software')return sb_receive_offer($data);
             if (!$offline && $msg['action']==='status')return comparison_status($data['items']??null);
-            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'delivery'=>opt('manual')?'manual':'external','pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)(opt('recovery') || opt('display_journal') || opt('pull_journal') || opt('plugin_journal') || opt('replace_pending'))];
+            if(!$offline && $msg['action']==='scan')return ['ok'=>true,'inventory'=>inventory(),'delivery'=>opt('manual')?'manual':'external','pending'=>(opt('pending')['expires']??0)>=time(),'recovery'=>(bool)(opt('lease') || opt('interrupted') || opt('recovery') || opt('display_journal') || opt('pull_journal') || opt('plugin_journal') || opt('replace_pending'))];
             check(!opt('recovery') && !opt('display_journal'),'Resolve recovery in Rollback first.');
             $here=inventory();
             preflight($data['sourceScan']??[],$here);
@@ -1721,7 +1730,13 @@ add_action('admin_post_sbd_manage',static function(){
     }
     if(isset($input['download'])) {
         try {
-            $pkg=build(array_values(array_unique(array_map('absint',$input['ids']??[]))));
+            $pkg=lock_call(static function()use($input){
+                $package=[];
+                security_export('file_export',static function()use($input,&$package){
+                    $package=build(array_values(array_unique(array_map('absint',$input['ids']??[]))));
+                });
+                return $package;
+            });
             $size=0;
             foreach ($pkg['media'] as &$asset) {
                 if ($size+$asset['size']<=MAX_MEDIA && !str_ends_with(strtolower($asset['name']),'.svg')) {
@@ -1742,7 +1757,7 @@ add_action('admin_post_sbd_manage',static function(){
     ob_start();
     try {
         require_once ABSPATH.'wp-admin/includes/post.php';
-        $msg=lock_call(static fn()=>DeploymentRun::execute($input));
+        $msg=lock_call(static fn()=>security_execute($input));
         $error=false;
     } catch(\Throwable $e){$msg=problem($e);$error=true;}
     while(ob_get_level()>$level)ob_end_clean();
@@ -1772,6 +1787,7 @@ add_action('admin_menu',static function(){
 function form($action,$tab,$ticket='') {
     echo '<form method="post" enctype="multipart/form-data" action="'.esc_url(admin_url('admin-post.php')).'">';
     wp_nonce_field('sbd_manage');
+    security_field($action);
     foreach(['action'=>'sbd_manage','do'=>$action,'tab'=>$tab,'ticket'=>$ticket] as $name=>$value)echo '<input type="hidden" name="'.esc_attr($name).'" value="'.esc_attr($value).'">';
 }
 function submit($text,$confirm=false,$primary=true) {
@@ -1786,7 +1802,7 @@ function screen(){
     if(!admin_ok())wp_die('Access denied.',403);
     diagnostics();
     global $wpdb;
-    $tabs=['backups'=>'Backups','guide'=>'Setup guide','copy'=>'Import site','export'=>'Export site','checks'=>'Environment','overview'=>'Home','setup'=>'CI/CD','github'=>'GitHub','changes'=>'Summary','content'=>'Content','plugins'=>'Software','database'=>'Database','send'=>'All content','waiting'=>'Sent','inbox'=>'Notifications','history'=>'Rollback','connections'=>'Standard','gitsettings'=>'GitHub','log'=>'Diagnostics'];
+    $tabs=['backups'=>'Backups','guide'=>'Setup guide','copy'=>'Import site','export'=>'Export site','checks'=>'Environment','overview'=>'Home','setup'=>'CI/CD','github'=>'GitHub','changes'=>'Summary','content'=>'Content','plugins'=>'Software','database'=>'Database','send'=>'All content','waiting'=>'Sent','inbox'=>'Notifications','history'=>'Rollback','connections'=>'Standard','gitsettings'=>'GitHub','security'=>'Security and audit','log'=>'Diagnostics'];
     $tab=sanitize_key(wp_unslash($_GET['tab']??'overview'));
     if(!isset($tabs[$tab]))$tab='overview';
     $pending=opt('pending');
@@ -2028,6 +2044,7 @@ HTML;
         }
         echo '</section>';
     } elseif ($tab==='history') {
+        security_recovery();
         display_history();
         sb_recovery_guide(true);
         sb_site_recovery();sb_plugin_recovery();
@@ -2044,6 +2061,8 @@ HTML;
             if (!$i){form('restore',$tab,digest($b));submit('Restore latest',true,false);}
         }
         echo '</section>';
+    } elseif ($tab==='security') {
+        security_panel();
     } elseif ($tab==='log') {
         sb_timeline(25);
         box('Runtime checks','The deployment log retains 100 events. Diagnostic mode records PHP warnings and deprecations during deployment requests for one hour. It excludes raw error messages, request bodies and credentials.');

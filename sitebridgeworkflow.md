@@ -1,6 +1,49 @@
 # SiteBridge workflow and recovery guide
 
-**5.8.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.9.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## 5.9.0 security and collaboration
+
+### Upgrade and production confirmation
+
+Update both ends of a Standard connection before publishing Git changes. Confirm WP_ENVIRONMENT_TYPE on every host. WordPress defaults to production when the environment is unspecified. Changing the setup guide role does not change the host environment. Use HTTPS on the approving site. Install a compatible version of [WordPress Two-Factor](https://wordpress.org/plugins/two-factor/), enable Authenticator App in your profile, and keep an independent host recovery path. SiteBridge uses the enabled provider for verification and does not enroll the user or store the authenticator secret.
+
+Enter a fresh six-digit code on each production content apply, display change, software install, manual pull, selective restore, recovery, unlock or rollback. A push to the production branch and publication of a production plugin pin require confirmation on the sending site. A code already used for login will fail. Five failed confirmations within ten minutes temporarily block further attempts for that account. Ensure that another qualified administrator can recover the site in an emergency. GitHub, external receivers and direct server operations need their own controls.
+
+### Permissions and review teams
+
+SiteBridge narrows existing administrative privileges. It cannot grant a subscriber permission to deploy. These optional constants belong in host configuration before WordPress starts. Example IDs are placeholders. Replace them with administrator IDs on that installation. Verify policies on disposable sites first.
+
+```php
+define('SITEBRIDGE_ACCESS', [
+    '*' => ['*' => ['administrator']],
+    'production' => [
+        'request' => [11, 12, 13],
+        'code' => [12, 13],
+        'content' => [12, 13],
+        'software' => [12, 13],
+        'restore' => [12, 13],
+        'audit' => [13],
+        'settings' => [13],
+    ],
+]);
+define('SITEBRIDGE_REVIEWERS', [12, 13]);
+define('SITEBRIDGE_AUDIT_DAYS', 30);
+```
+
+An environment selects its own policy or falls back to the wildcard. Within it, an operation group selects its own list or the wildcard list. Omitted groups without a wildcard are denied. Use integer IDs or role slugs. The supported groups are content, software, request, code, restore, export, backup, import, audit and settings. The example denies production backup, export and import through the dashboard. Scheduled jobs retain their existing host configuration. Git pushes, code requests, software pins and Git reversals use their configured destination environment. Other operations use the local environment, with additional protection for manual production receivers.
+
+For code pushes the reviewer list supersedes SITEBRIDGE_REVIEWER_ID. A separate eligible administrator must approve the exact preview within an hour. A requester on the team cannot approve their own request. The reviewer needs code permissions, the requester needs request permissions and both must retain their underlying administrator capabilities. This is a one-of-team decision. External repository branch protections remain essential.
+
+### Audit and reservations
+
+Open **Advanced → Security and audit** to see access and, with audit permission, the latest 500 local operation entries. Entries include UTC time, a site-specific pseudonym, environment, action and result. The default window is 30 days. Configure 1–365 days. Expired entries are filtered on read and pruned on writes or by WP-Cron. Clearing entries leaves a clearance record. This local log can be changed by a database administrator and does not cover direct server actions. Diagnostics and GitHub history are separate.
+
+Paired Git publication reserves the receiving site through a signed Standard request while updating the Git reference. Only the matching reservation can release it normally. The local database lock protects active work. An interrupted action or abandoned reservation appears under **Rollback**. Check both sites and GitHub before clearing the marker. An abandoned remote reservation requires a three-minute wait. Clearing does not apply or reverse files. Inspect separate recovery journals before retrying. These locks cover SiteBridge operations and the reference update. Keep GitHub Actions concurrency and the external receiver lock for later asynchronous deployment. They do not freeze WordPress editors, transactions or direct server writes.
+
+### Credential screening
+
+SiteBridge excludes additional private file names during site copy and checks likely credentials in managed Git files, selected content, display text and supported text files during direct portable export. Move secrets outside the site tree and rotate exposed values before retrying. Checks use patterns and can miss credentials or flag examples. Recovery snapshots and downloads of existing points can still contain sensitive values. Databases, binary files, user metadata, two-factor settings and archives must be kept private.
 
 ## 5.8.0 GitHub automation
 

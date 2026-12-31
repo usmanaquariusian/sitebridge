@@ -111,6 +111,7 @@ function backup_before($action){
 function backup_tick(){
     try{
         lock_call(static function(){
+            security_idle();
             if(backup_policy()['interval']!=='off')backup_create('Scheduled backup','schedule');
         });
     }catch(\Throwable $e){
@@ -148,12 +149,12 @@ function backup_download($input){
     backup_access();
     check(!empty($input['confirm']),'Save the download key separately.');
     $file=new \SplTempFileObject(0);
-    lock_call(static function()use($input,$file){
+    lock_call(static fn()=>security_export('backup_download',static function()use($input,$file){
         extend_transfer_time();
         $out=new CopyStream($file,trim($input['key']??''),true);
         backup_read(backup_point($input),SITEBRIDGE_BACKUP_KEY,static fn($tag,$data)=>$out->put($tag,$data),site());
         check($file->fflush(),'Check temporary disk space.');
-    });
+    }));
     copy_stream_download($file);
 }
 function backup_action($input){

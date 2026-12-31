@@ -66,6 +66,7 @@ function display_action($input){
     if($action==='display_send'){
         $key=$input['key']??'';
         $value=display_value($key);
+        foreach((array)$value as $text)security_scan($text);
         display_validate($key,$value);
         check(hash_equals(digest([$key,$value,target()]),$input['ticket']??''),'Source or destination changed. Refresh first.');
         send('display',['key'=>$key,'value'=>display_urls($value,true)]);

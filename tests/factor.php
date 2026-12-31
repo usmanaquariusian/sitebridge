@@ -1,0 +1,26 @@
+<?php
+if(PHP_SAPI!=='cli' || !str_starts_with(DB_NAME,'sbt_'))exit;
+use SiteBridge\Deploy as D;
+expect5(wp_get_environment_type()==='production' && D\security_factor_needed('apply'),'production confirmation');
+expect5(class_exists('Two_Factor_Core'),'WordPress Two-Factor must be active');
+$run=static fn($input)=>D\lock_call(static fn()=>D\security_execute($input));
+$job=['action'=>'pull_apply','time'=>time()];
+D\save('interrupted',$job);
+$input=['do'=>'security_unlock','confirm'=>1,'ticket'=>D\digest($job)];
+blocked5(fn()=>$run($input),'enable Authenticator');
+$provider=Two_Factor_Totp::get_instance();
+$key=Two_Factor_Totp::generate_key();
+$provider->set_user_totp_key(1,$key);
+Two_Factor_Core::enable_provider_for_user(1,'Two_Factor_Totp');
+expect5(D\security_provider()!==null,'provider configured');
+blocked5(fn()=>$run($input),'fresh authenticator');
+$code=Two_Factor_Totp::calc_totp($key);
+$run($input+['sbd_factor'=>$code]);
+expect5(!D\opt('interrupted'),'accepted fresh code');
+D\save('interrupted',$job);
+blocked5(fn()=>$run($input+['sbd_factor'=>$code]),'fresh authenticator');
+expect5(D\opt('interrupted')===$job,'replay must not clear recovery');
+for($n=0;$n<4;$n++)blocked5(fn()=>$run($input),'fresh authenticator');
+blocked5(fn()=>$run($input),'Too many confirmation attempts');
+expect5(!str_contains(D\json(D\audit_rows()),$key),'no factor secret in audit');
+echo "Production confirmation passed with Two-Factor ".TWO_FACTOR_VERSION."\n";
