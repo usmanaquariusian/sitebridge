@@ -1,8 +1,10 @@
 # Disposable integration check
 
-## Both 5.6.0 ZIPs
+## Both 5.7.0 ZIPs
 
 The backup fixture covers restricted access, scheduled execution without a logged-in user, incremental storage, corruption and wrong-key rejection, selective restore, newer edits, retention and independent snapshots. The ZIP runner extracts the recovery kit and invokes it without WordPress. For a local offsite test with rclone installed, run `python tests/check-offsite.py`. It uses a temporary local remote and no cloud account.
+
+The synchronization fixture exercises paired hashes, different featured image IDs, independent edits on both sites, stale and missing decisions, converging edits, deleted pages and clearing a first baseline.
 
 The target fixture exercises Home, unavailable comparisons, conflict pauses, the content batch limit, timeline privacy, clearing and retention. Full-edition verification also tests simulated GitHub failures, successful pull, the matching restore point and undo. Run the separate software fixture for the plugin update and recovery timeline.
 

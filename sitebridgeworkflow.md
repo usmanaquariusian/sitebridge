@@ -2,6 +2,14 @@
 
 **5.6.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
 
+## 5.7.0 content conflicts
+
+Upgrade both endpoints and discard old previews before starting. Under Changes, select a record and preview its differing fields. The first transfer has no shared reference point. Compare incoming and current values in the destination Inbox. Only a successful apply establishes the comparison point. Submitting or discarding a transfer leaves it unchanged.
+
+After that, SiteBridge compares seven groups on each side against their last applied versions. Fingerprints are scoped to the source pairing, destination, content type and slug. The receiver stores these hashes and its local record ID in a non-autoloaded option per applied record. Changed destination fields that differ from incoming values require a separate confirmation for each affected record, including a deleted or replaced destination page. Expand the record to review. To keep destination edits, discard the batch, reconcile the source manually and preview again. Choosing incoming applies the supported record as a whole, even if different fields were edited on each site. Rollback restores the prior comparison point.
+
+This is a source-driven comparison. It cannot discover destination-only records or propagate source deletions. Changing a slug starts a separate comparison. Full site Import replaces the database, including users and store transactions. Keep it separate from routine content transfers.
+
 ## 5.6.0 backups
 
 **Host setup.** Use a new dedicated folder per installation outside every served directory, application checkout, WordPress tree and content root. Grant only the PHP service account access. Use mode 0700 on Unix and a private ACL on Windows. Confirm the host does not expose the folder through another site or alias. Plan room for the database, file blocks, temporary downloads and an extra point during rotation.

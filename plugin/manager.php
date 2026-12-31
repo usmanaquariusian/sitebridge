@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.6.0';
+const VER = '5.7.0';
 const MANUAL_DELIVERY = true;
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/backups.php';
@@ -884,7 +884,7 @@ function safe_recovery($backup){
         clean_post_cache($id);
         if($entry['before']===null && get_post_status($id)==='trash')continue;
         $current=record($id);
-        if($entry['before']===$current)continue;
+        if($entry['before']===$current){sync_restore($entry);continue;}
         check(!wp_check_post_lock($id),'An editor holds a lock. Wait before recovery.');
         if(isset($entry['after'])){
             check($entry['after']===digest($current),'New edits detected. Manual recovery required.');
@@ -907,6 +907,7 @@ function envelope($action,$data) {
     if(!in_array($action,['scan','status'],true))$data['sourceScan']=inventory();
     if ($action==='preview') {
         foreach($data['package']['rows'] as &$item) {
+            $data['comparisons'][]=['type'=>$item['type'],'slug'=>$item['slug'],'fields'=>comparison_fields($item)];
             $item['content']=$item['excerpt']=$item['title']='';
             $item['meta']=array_intersect_key($item['meta'],['_elementor_template_type'=>1]);
         }
@@ -987,6 +988,53 @@ function remember_unapplied($release) {
     }
     save('unapplied',array_slice($unapplied,-500,null,true));
 }
+// Use separate fingerprints because media IDs may differ after import.
+function sync_key($row) {
+    return 'sync_'.digest([site(),opt('trust'),ref($row)]);
+}
+function sync_delta($row,$incoming,$current,$id) {
+    $base=opt(sync_key($row));
+    $different=array_keys(array_diff_assoc($incoming,$current));
+    $source=$destination=[];
+    if($base){
+        $source=array_keys(array_diff_assoc($incoming,$base['source']));
+        $destination=array_keys(array_diff_assoc($base['destination'],$current));
+        // Ignore unchanged remapped values, but flag a replaced or deleted record.
+        $different=array_values(array_intersect($different,array_merge($source,$destination)));
+        if($base['id']!==$id){
+            $destination[]='Record identity';
+            $different[]='Record identity';
+        }
+    }
+    $risk=array_values(array_intersect($destination,$different));
+    return ['fields'=>$different,'source'=>$source,'destination'=>$risk,'known'=>(bool)$base];
+}
+function sync_review($pkg,$state,$decisions=null) {
+    $reviews=[];
+    foreach($pkg['rows'] as $i=>$row){
+        $id=$state['items'][$i]['id'];
+        $current=$id?comparison_fields(record($id)):[];
+        $incoming=comparison_fields($row,$pkg['uploads']==='{{sitebridge_uploads}}');
+        $delta=sync_delta($row,$incoming,$current,$id);
+        if($decisions!==null && $delta['destination']){
+            check(($decisions[$i]??'')===digest([$state['items'][$i],$delta]),'Review destination edits and explicitly choose the incoming record or discard this transfer.');
+        }
+        $reviews[$i]=$delta;
+    }
+    return $reviews;
+}
+function sync_summary($delta) {
+    if(!$delta['known'])return 'First comparison. Review all differences.';
+    $label=$delta['source']?'Source edits include '.implode(', ',$delta['source']).'.':'No new source edits.';
+    if($delta['destination'])$label.=' At risk on destination: '.implode(', ',$delta['destination']).'.';
+    return $label;
+}
+function sync_restore($entry) {
+    if(!isset($entry['sync']))return;
+    [$key,$previous]=$entry['sync'];
+    if($previous)save($key,$previous);
+    else forget($key);
+}
 function comparison_status($queries) {
     check(is_array($queries) && count($queries)<=80,'Invalid comparison size.');
     $pending=opt('pending');
@@ -1007,11 +1055,13 @@ function comparison_status($queries) {
             $id=locate($q);
             $key=ref($q);
             $current=$id?comparison_fields(record($id)):[];
-            $changed=array_keys(array_diff_assoc($q['fields'],$current));
+            $delta=sync_delta($q,$q['fields'],$current,$id);
+            $changed=$delta['fields'];
             $samePending=isset($waiting[$key]) && $waiting[$key]===$q['fields'];
             $state=$samePending?'waiting':(isset($waiting[$key])?'newer':(!$id?'new':($changed?'different':'same')));
             if($state==='different' && ($unapplied[$key]??'')===digest($q['fields']))$state='unapplied';
-            $out[]=['state'=>$state,'fields'=>$changed];
+            if($delta['destination'] && !$samePending)$state=$delta['source']?'both':'destination';
+            $out[]=['state'=>$state]+$delta;
         } catch (Notice $e) {
             $out[]=['state'=>'blocked','fields'=>[]];
         }
@@ -1043,15 +1093,17 @@ function change_list($target) {
     $counts=['changes'=>0,'send'=>count($rows),'waiting'=>0,'conflicts'=>0];
     foreach($rows as $id=>&$info) {
         $status=$remote[$id]['state']??'offline';
-        $info['conflict']=in_array($status,['blocked','newer'],true) || ($status==='different' && $info['local']==='Unchanged');
+        $info['conflict']=in_array($status,['blocked','newer','both','destination'],true) || ($status==='different' && $info['local']==='Unchanged');
         if($info['conflict'])++$counts['conflicts'];
         $info['state']=match($status) {
             'same'=>'In sync','new'=>'New','unapplied'=>'Not applied','waiting'=>'Awaiting approval','newer'=>'Changed since submission',
+            'both'=>'Both sites edited','destination'=>'Destination edited',
             'blocked'=>'Check permalink or template',
             'different'=>$info['local']==='Unchanged'?'Destination differs':'Modified',
             default=>$info['local']==='Unchanged'?'Last sent':$info['local']
         };
         $info['reason']=in_array($status,['different','newer','unapplied'],true)?implode(', ',$remote[$id]['fields']):'';
+        if(in_array($status,['both','destination'],true))$info['reason']=sync_summary($remote[$id]);
         $info['group']=match($status){
             'same'=>'send','waiting'=>'waiting',
             'offline','blocked','different'=>$info['local']==='Unchanged'?'send':'changes',
@@ -1213,7 +1265,7 @@ function accept_message($req,$offline) {
                 unset($decoded);
                 check($total<=MAX_MEDIA,'Over 10 MB of new media. Split the transfer.');
             }
-            if ($msg['action']==='preview') {global $wpdb;return ['ok'=>true,'state'=>$state,'environment'=>$environment,'runtime'=>[PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]];}
+            if ($msg['action']==='preview') {global $wpdb;return ['ok'=>true,'state'=>$state,'comparisons'=>comparison_status($data['comparisons']??[])['statuses'],'environment'=>$environment,'runtime'=>[PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]];}
             if (!$offline && $msg['action']==='validate') {
                 check($state===$data['state'],'Destination changed.');
                 health_pages(array_fill_keys(array_filter(array_column($state['items'],'id')),true));
@@ -1347,16 +1399,18 @@ function restore($backup,$failure=false) {
         if ($entry['before']===null) {
             check(current_user_can('delete_post',$id) && wp_trash_post($id),'Could not trash a new draft.');
         } else write_row($id,$entry['before'],true);
+        sync_restore($entry);
     }
     purge();
 }
-function apply_release($ticket,$reviewed=false) {
+function apply_release($ticket,$reviewed=false,$decisions=[]) {
     $d=opt('pending');
     check((opt('trust')['host']??'')===site() && $d && hash_equals($d['ticket'],$ticket) && $d['expires']>=time() && ($d['source']=== (opt('trust')['from']??'')),'Release expired or disconnected.');
     $plan=pending_plan($d);
     check(!$plan['review'] || $reviewed,'Review environment differences first.');
     $pkg=$d['package'];
     check(inspect($pkg)===$d['state'],'Content changed after preview. Discard and preview again.');
+    sync_review($pkg,$d['state'],(array)$decisions);
     DeploymentRun::phase('Backup',count($pkg['rows']));
     $backup=['date'=>gmdate('Y-m-d H:i:s'),'entries'=>[],'site'=>site()];
     foreach($d['state']['items'] as $i=>$item){
@@ -1389,6 +1443,8 @@ function apply_release($ticket,$reviewed=false) {
                 check(!is_wp_error($id) && $id,'Draft creation failed.');
                 $backup['entries'][$id]=['before'=>null,'start'=>record($id)];
             }
+            $key=sync_key($row);
+            $backup['entries'][$id]['sync']=[$key,opt($key)];
             $touched[$id]=$backup['entries'][$id]+['wanted'=>$r];
             save('recovery',['site'=>site(),'entries'=>$touched]);
             write_row($id,$r);
@@ -1400,6 +1456,13 @@ function apply_release($ticket,$reviewed=false) {
         purge();
         DeploymentRun::phase('Verification');
         health_pages($touched);
+        foreach($pkg['rows'] as $row){
+            $id=locate($row);
+            clean_post_cache($id);
+            $now=record($id);
+            check(isset($touched[$id]) && digest($now)===$touched[$id]['after'],'Content changed during verification.');
+            save(sync_key($row),['id'=>$id,'source'=>comparison_fields($row,$pkg['uploads']==='{{sitebridge_uploads}}'),'destination'=>comparison_fields($now)]);
+        }
         $history=opt('history');
         array_unshift($history,$backup);
         save('history',array_slice($history,0,5));
@@ -1484,11 +1547,12 @@ function operation($input) {
         $scan=send('scan',[]);
         check(empty($scan['recovery']) && empty($scan['pending']),'Check destination History and Inbox before another transfer.');
         preflight(inventory(),$scan['inventory']);
-        $state=send('preview',['package'=>$pkg])['state'];
+        $reply=send('preview',['package'=>$pkg]);
+        $state=$reply['state'];
         check(count($state['files'])===count($pkg['media']) && count($state['items'])===count($ids),'Unexpected preview.');
         $bytes=0;
         foreach($pkg['media'] as $i=>$file) if(!$state['files'][$i]) $bytes+=$file['size'];
-        $preview=['bytes'=>$bytes,'ids'=>$ids,'state'=>$state,'hash'=>digest($pkg),'url'=>target(),'expires'=>time()+900,'ticket'=>bin2hex(random_bytes(16))];
+        $preview=['comparisons'=>$reply['comparisons']??[],'bytes'=>$bytes,'ids'=>$ids,'state'=>$state,'hash'=>digest($pkg),'url'=>target(),'expires'=>time()+900,'ticket'=>bin2hex(random_bytes(16))];
         save($slot,$preview);
         return 'Compared with the destination. No content has been applied.';
     }
@@ -1531,7 +1595,7 @@ function operation($input) {
     }
     check(!opt('recovery'),'Resolve the interrupted deployment in Rollback first.');
     if ($action==='apply') {
-        apply_release($input['ticket'],!empty($input['reviewed']));
+        apply_release($input['ticket'],!empty($input['reviewed']),$input['resolve']??[]);
         return 'Release applied. Check the updated pages and publish any new drafts.';
     }
     if ($action==='restore'){
@@ -1721,7 +1785,12 @@ function screen(){
         $review=opt('review_'.get_current_user_id());
         if ($tab!=='waiting' && $review && $review['expires']>=time() && $review['url']===$target) {
             box('Review transfer to '.$target,'Existing items keep their publication status. New pages and posts arrive as drafts. Destination approval is required.');
-            foreach ($review['ids'] as $i=>$id) echo '<p>'.esc_html(get_the_title($id)).' · '.($review['state']['items'][$i]['id']?'Update':'Create draft').'</p>';
+            foreach ($review['ids'] as $i=>$id) {
+                $delta=$review['comparisons'][$i]??[];
+                echo '<p><strong>'.esc_html(get_the_title($id)).'</strong> · '.($review['state']['items'][$i]['id']?'Update':'Create draft');
+                if(isset($delta['known']))echo '<br>'.esc_html(sync_summary($delta)).'<br>Differences · '.esc_html(implode(', ',$delta['fields'])?:'None');
+                echo '</p>';
+            }
             echo '<p>'.count(array_filter($review['state']['files'])).' media files already present · '.count(array_filter($review['state']['files'],static fn($v)=>!$v)).' new files</p>';
             $bytes=$review['bytes']??0;
             echo '<p>New media · '.esc_html(size_format($bytes,2)).' of 10 MB</p>';
@@ -1830,10 +1899,12 @@ HTML;
                 $plan=pending_plan($pending);
                 report_plan($plan);
                 $valid=$valid && inspect($pending['package'])===$pending['state'];
+                $reviews=sync_review($pending['package'],$pending['state']);
                 foreach($pending['package']['rows'] as $i=>$r) {
                     $id=$pending['state']['items'][$i]['id'];
                     $was=$id?record($id):[];
                     echo '<details><summary><strong>'.esc_html(ref($r)).'</strong> · '.($id?'Update #'.(int)$id:'New draft').'</summary>';
+                    echo '<p>'.esc_html(sync_summary($reviews[$i])).'</p>';
                     foreach(['title','excerpt','content','meta'] as $k) {
                         if (($was[$k]??null)===$r[$k])continue;
                         echo '<h4>'.esc_html(ucfirst($k)).'</h4>';
@@ -1848,6 +1919,12 @@ HTML;
             }catch(\Throwable $e){$valid=false;echo esc_html(problem($e));}
             if($valid){
                 form('apply',$tab,$pending['ticket']);
+                foreach($reviews as $i=>$delta){
+                    if(!$delta['destination'])continue;
+                    $choice=digest([$pending['state']['items'][$i],$delta]);
+                    echo '<div class="notice inline notice-warning"><p><strong>'.esc_html(ref($pending['package']['rows'][$i])).'</strong> · '.esc_html(sync_summary($delta)).'</p>';
+                    echo '<p>Discard the transfer to keep destination edits, or review the record above.</p><p><label><input type="checkbox" required name="resolve['.(int)$i.']" value="'.esc_attr($choice).'"> Use the incoming record and overwrite these destination changes.</label></p></div>';
+                }
                 if($plan['review'])echo '<p><label><input type="checkbox" required name="reviewed" value="1"> I reviewed the environment differences and confirmed required migrations are complete.</label></p>';
                 echo '<p>Keep an external backup. SiteBridge snapshots supported content and tests the homepage and up to two published pages before and after saving.</p>';
                 submit('Back up and apply',true);
