@@ -10,7 +10,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parent
 PLUGIN = 'sitebridge-deployment-manager'
 PACKAGES = {
-    PLUGIN: ('plugin', [PLUGIN + '.php', 'manager.php', 'automation.php', 'sync.php', 'copy.php', 'backup-format.php', 'backups.php', 'replace.php', 'pull.php', 'workspace.php', 'dashboard.php', 'deployment.php', 'guide.php', 'software.php', 'readme.txt']),
+    PLUGIN: ('plugin', [PLUGIN + '.php', 'manager.php', 'security.php', 'automation.php', 'sync.php', 'copy.php', 'backup-format.php', 'backups.php', 'replace.php', 'pull.php', 'workspace.php', 'dashboard.php', 'deployment.php', 'guide.php', 'software.php', 'readme.txt']),
     'sitebridge-recovery-kit': ('recovery', ['README.txt', 'receiver.py', 'recover.php', 'offsite.py',
          'config.example.json', 'staging.yml', 'production.yml']),
 }

@@ -9,7 +9,7 @@ $root=sys_get_temp_dir().'/'.$db;
 if(!is_dir($root))mkdir($root);
 define('WP_CONTENT_DIR',$root);
 define('ABSPATH',rtrim(str_replace('\\','/',$source),'/').'/');
-define('WP_ENVIRONMENT_TYPE','staging');
+define('WP_ENVIRONMENT_TYPE',$mode==='factor'?'production':'staging');
 define('SECURE_AUTH_KEY',hash('sha512','test-key'.$db));
 define('SECURE_AUTH_SALT',hash('sha512','test-salt'.$db));
 define('DB_NAME',$db);
@@ -20,7 +20,7 @@ if(!ctype_digit($port) || (int)$port<1 || (int)$port>65535)exit(2);
 define('DB_HOST',getenv('SB_TEST_PORT')?'127.0.0.1:'.$port:'localhost');
 define('DB_CHARSET','utf8mb4');
 define('DB_COLLATE','');
-if(!in_array($mode,['store','store-install'],true))define('WP_INSTALLING',true);
+if(!in_array($mode,['store','store-install','factor'],true))define('WP_INSTALLING',true);
 define('DISABLE_WP_CRON',true);
 define('WP_DEBUG',true);
 define('WP_DEBUG_DISPLAY',false);
@@ -52,7 +52,7 @@ expect5(D\replace_same_text("<?php\r\n// example\n","<?php\n// example\n"),'mixe
 expect5(!D\replace_same_text("x\r\n","y\n"),'managed code edit');
 expect5(!D\replace_same_text("x\0\r\n","x\0\n"),'binary difference');
 expect5(!D\replace_same_text("x\r\r\n","x\r\n"),'extra carriage return');
-if(in_array($mode,['source','target','store-init'])){
+if(in_array($mode,['source','target','store-init','factor-init'])){
  wp_install('Demo','sbdemo','demo@example.test',false,'',bin2hex(random_bytes(22)));
  update_option('home',$url);update_option('siteurl',$url);
  update_option('stylesheet','twentytwentyfive');update_option('template','twentytwentyfive');
@@ -66,6 +66,14 @@ add_filter('pre_http_request',function($v,$args,$url)use(&$bad){
  if(str_contains($url,'sbd_check'))return ['response'=>['code'=>$bad?500:200],'body'=>'<body>Site</body>'];
  return $v;
 },5,3);
+if($mode==='factor-init'){
+ update_option('active_plugins',['two-factor/two-factor.php']);
+ exit;
+}
+if($mode==='factor'){
+ require __DIR__.'/factor.php';
+ exit;
+}
 if($mode==='store-init'){
  update_option('active_plugins',['woocommerce/woocommerce.php']);
  exit;
@@ -117,6 +125,7 @@ try{
   require __DIR__.'/sync.php';
   require __DIR__.'/references.php';
   require __DIR__.'/automation.php';
+  require __DIR__.'/security.php';
   foreach(['-1','+2','1e6',[],null,'9223372036854775808','1.5'] as $invalid)
    blocked5(fn()=>D\copy_number($invalid),'Invalid upload position');
   expect5(D\copy_number('0')===0 && D\copy_number('4194304')===4194304,'valid upload numbers');
@@ -133,7 +142,7 @@ try{
   file_put_contents($style,$originalBytes);
   echo "Upload checks and failed swap passed\n";
   D\copy_fresh();echo "fresh install ok\n";
-  foreach(['overview','export','copy','github','history','connections','changes','setup','gitsettings','content','plugins','database','checks','log','inbox'] as $tab){
+  foreach(['overview','export','copy','github','history','connections','changes','setup','gitsettings','content','plugins','database','checks','security','log','inbox'] as $tab){
    $_GET['tab']=$tab;ob_start();D\screen();$view=ob_get_clean();
    expect5(str_contains($view,'SiteBridge'),'screen '.$tab);
    if(in_array($tab,['overview','export'],true))expect5(str_contains($view,'fetch(form.getAttribute("action"),') && !str_contains($view,'fetch(form.action,'),'admin-post endpoint avoids named input collision');

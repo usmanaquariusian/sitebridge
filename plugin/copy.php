@@ -75,7 +75,7 @@ function copy_export($file,$key,$blocks=null,$info=[]){
         $dir=untrailingslashit($dir);
         $tree=new \RecursiveCallbackFilterIterator(new \RecursiveDirectoryIterator($dir,\FilesystemIterator::SKIP_DOTS),static function($entry)use($area){
             $n=$entry->getFilename();
-            return !$entry->isLink() && $n[0]!=='.' && !in_array(strtolower($n),['sitebridge-deployment-manager','sitebridge-local.php','cache','backups','ai1wm-backups','updraft','node_modules','wp-config.php'],true)
+            return !security_path($n) && !$entry->isLink() && $n[0]!=='.' && !in_array(strtolower($n),['sitebridge-deployment-manager','sitebridge-local.php','cache','backups','ai1wm-backups','updraft','node_modules','wp-config.php'],true)
                 && !preg_match('/\.(?:sbc|sbd|pem|key|log|wpress|sql(?:\.gz)?)$/i',$n)
                 && !($area==='uploads' && preg_match('/\.(?:php\d*|phtml|phar|cgi|pl)(?:\.|$)/i',$n));
         });
@@ -85,11 +85,17 @@ function copy_export($file,$key,$blocks=null,$info=[]){
             copy_path($name);
             $left=$item->getSize();
             $stream->put('F',[$area,$name,$left]);
+            $scan=!$blocks && preg_match('/\.(?:php|ini|env|ya?ml|json|txt|[cm]?js|sh|xml|conf|toml|csv)$/iD',$name);
+            $tail='';
             $f=local_stream($item->getPathname(),'rb');
             try{
                 while($left>0){
                     $bytes=$f->fread(min(1048576,$left));
                     check($bytes!==false && $bytes!=='','A source file changed. Export again.');
+                    if($scan){
+                        security_scan($tail.$bytes);
+                        $tail=substr($bytes,-512);
+                    }
                     if($blocks)$stream->put('I',$blocks->store($bytes));
                     else $stream->put('B',$bytes);
                     $left-=strlen($bytes);
@@ -196,7 +202,7 @@ function copy_import($file,$key,$replace=false){
     $writing=false;$snapshot=false;$transaction=false;
     $s=new CopyStream($file,$key,false);
     [$type,$h]=$s->next();
-    check($type==='H' && in_array($h['version']??'',[VER,'5.7.0','5.6.0','5.5.0','5.4.0','5.3.2','5.3.1','5.3.0','5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1, 5.3.0, 5.3.1, 5.3.2, 5.4.0, 5.5.0, 5.6.0, 5.7.0 or 5.8.0 backup from a different URL with matching WordPress version and table prefix.');
+    check($type==='H' && in_array($h['version']??'',[VER,'5.8.0','5.7.0','5.6.0','5.5.0','5.4.0','5.3.2','5.3.1','5.3.0','5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1, 5.3.0, 5.3.1, 5.3.2, 5.4.0, 5.5.0, 5.6.0, 5.7.0, 5.8.0 or 5.9.0 backup from a different URL with matching WordPress version and table prefix.');
     check(!array_diff($replace?$wpdb->tables('all'):$old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
     // Homepage requests can rebuild files. Warm up before recording any destination hashes.
     if($batch)copy_probe('Before restore. No site changes applied');
@@ -297,7 +303,7 @@ function copy_download($input){
     check(!empty($input['confirm']),'Confirm you saved your backup key.');
     extend_transfer_time();
     $file=new \SplTempFileObject(0);
-    lock_call(static fn()=>copy_export($file,trim($input['key']??'')));
+    lock_call(static fn()=>security_export('copy_download',static fn()=>copy_export($file,trim($input['key']??''))));
     copy_stream_download($file);
 }
 function copy_stream_download($file){
@@ -390,6 +396,7 @@ add_action('wp_ajax_sbd_copy_part',static function(){
     check_ajax_referer('sbd_manage');
     if(sanitize_key(wp_unslash($_SERVER['REQUEST_METHOD']??''))!=='post')wp_send_json_error('POST required.',405);
     try{
+        check(access_allowed('copy_part'),'Import permission is restricted.');
         copy_access();
         $path=validated_upload($_FILES['part']??null,4194304);
         $digits=['options'=>['regexp'=>'/^(0|[1-9][0-9]{0,18})$/D']];
@@ -403,6 +410,7 @@ add_action('wp_ajax_sbd_copy_part',static function(){
             'isolated'=>isset($_POST['isolated']) && '1'===sanitize_text_field(wp_unslash($_POST['isolated']))
         ];
         $id=lock_call(static function()use($path,$offset,$total,$upload,$mode){
+            security_idle();
             if(!$offset && replace_mode($mode))copy_probe('Upload preflight. No site changes applied');
             $bytes=file_get_contents($path,false,null,0,4194305);
             check(is_string($bytes) && strlen($bytes)===filesize($path),'Incomplete upload.');

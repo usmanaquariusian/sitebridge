@@ -86,9 +86,11 @@ add_action('sbd_release_notice',static function($message,$key,$id){
     if(($prefs['site']??'')!==site() || digest($prefs)!==$key)return;
     $text='SiteBridge · '.wp_get_environment_type().' · '.$message;
     if($prefs['email']){
-        $recipient=automation_reviewer()?:$prefs['user'];
-        if(!automation_eligible($recipient) || !wp_mail(get_userdata($recipient)->user_email,'SiteBridge activity',$text))
-            event('Release email could not be sent.',true);
+        $recipients=security_team()?security_reviewers():[$prefs['user']];
+        foreach($recipients as $recipient){
+            if(!automation_eligible($recipient) || (security_team() && !security_can_review($recipient)))continue;
+            if(!wp_mail(get_userdata($recipient)->user_email,'SiteBridge activity',$text))event('Release email could not be sent.',true);
+        }
     }
     if($prefs['slack'] && automation_slack()){
         $response=wp_safe_remote_post(SITEBRIDGE_SLACK_WEBHOOK,['redirection'=>0,'timeout'=>6,
@@ -104,12 +106,13 @@ function automation_settings(){
     echo '<p>Repository webhook · '.esc_html(automation_secret()?'Secret configured':'Set SITEBRIDGE_WEBHOOK_SECRET on the host').'</p>';
     echo '<code>'.esc_html(rest_url('sitebridge/v1/github')).'</code><p>Use HTTPS, JSON, Push and Workflow runs. Keep the shared secret outside WordPress. Use Actions directly if this host is private.</p>';
     $reviewer=automation_reviewer();
-    if(defined('SITEBRIDGE_REVIEWER_ID'))echo '<p>Code reviewer · '.esc_html(automation_eligible($reviewer)?get_userdata($reviewer)->display_name:'Unavailable. Check SITEBRIDGE_REVIEWER_ID.').'</p>';
-    else echo '<p>To require a second administrator for code pushes, set SITEBRIDGE_REVIEWER_ID on this host.</p>';
+    if(defined('SITEBRIDGE_REVIEWERS'))echo '<p>Code review team · '.count(array_filter(security_reviewers(),__NAMESPACE__.'\\security_can_review')).' eligible reviewers</p>';
+    elseif(defined('SITEBRIDGE_REVIEWER_ID'))echo '<p>Code reviewer · '.esc_html(automation_eligible($reviewer)?get_userdata($reviewer)->display_name:'Unavailable. Check SITEBRIDGE_REVIEWER_ID.').'</p>';
+    else echo '<p>To require a second administrator for code pushes, set SITEBRIDGE_REVIEWERS to a list of administrator IDs on this host.</p>';
     $prefs=opt('automation_alerts');
     form('auto_alerts','gitsettings');
     echo '<p>Optional alerts include the environment, operation, outcome and short commit ID when available. Delivery uses WP-Cron.</p>';
-    echo '<label><input type="checkbox" name="email" value="1" '.checked(!empty($prefs['email']),true,false).'> Email '.esc_html($reviewer?'the designated reviewer':'my administrator account').'</label><br>';
+    echo '<label><input type="checkbox" name="email" value="1" '.checked(!empty($prefs['email']),true,false).'> Email '.esc_html(security_team()?'the designated reviewers':'my administrator account').'</label><br>';
     echo '<label><input type="checkbox" name="slack" value="1" '.checked(!empty($prefs['slack']),true,false).' '.disabled(!automation_slack(),true,false).'> Send to Slack via the host’s SITEBRIDGE_SLACK_WEBHOOK</label><br>';
     submit('Save notifications',false,false);
     echo '</section>';
@@ -123,7 +126,7 @@ function automation_inbox(){
         box('Code approval requested',$c['name'].' · '.sb_branch($c,$c['stage']).' · '.count($review['paths']).' files');
         echo '<p>Open the current preview to review the files. The branch and files must still match this request.</p>';
         sb_link('github','Review code',true);
-        if(in_array(get_current_user_id(),[$review['requester'],automation_reviewer()],true)){
+        if(get_current_user_id()===$review['requester'] || security_can_review(get_current_user_id())){
             form('auto_decline','inbox',digest($review));
             submit('Cancel request',false,false);
         }
@@ -138,10 +141,10 @@ function automation_inbox(){
     echo '</section>';
 }
 function automation_may_push($c,$p){
-    if(!defined('SITEBRIDGE_REVIEWER_ID'))return true;
+    if(!security_team())return true;
     $r=opt('gh_review');
-    return $r && $r['expires']>=time() && $r['requester']!==get_current_user_id() && automation_eligible($r['requester']) &&
-        get_current_user_id()===automation_reviewer() && automation_eligible(get_current_user_id()) &&
+    return $r && $r['expires']>=time() && $r['requester']!==get_current_user_id() && automation_eligible($r['requester']) && access_allowed('auto_request',get_userdata($r['requester'])) &&
+        security_can_review(get_current_user_id()) &&
         $r['connection']===digest($c) && hash_equals($r['ticket'],digest([$c,$p]));
 }
 function automation_action($input){
@@ -156,13 +159,12 @@ function automation_action($input){
     }
     if($action==='auto_decline'){
         $r=opt('gh_review');
-        check($r && in_array(get_current_user_id(),[$r['requester'],automation_reviewer()],true) && digest($r)===$input['ticket'],'Refresh the approval request.');
+        check($r && (get_current_user_id()===$r['requester'] || security_can_review(get_current_user_id())) && digest($r)===$input['ticket'],'Refresh the approval request.');
         forget('gh_review');
         return 'Code request cancelled.';
     }
     if($action==='auto_switch')return automation_switch($c,$input);
-    check($action==='auto_request' && gh_config()===$c && !empty($input['confirm']) && automation_eligible(automation_reviewer()) &&
-        automation_reviewer()!==get_current_user_id(),'Choose an eligible second administrator.');
+    check($action==='auto_request' && gh_config()===$c && !empty($input['confirm']) && array_filter(array_diff(security_reviewers(),[get_current_user_id()]),__NAMESPACE__.'\\security_can_review'),'Choose an eligible second administrator.');
     $p=gh_preview($c,gh_token($c['installation'],$c['repo']));
     check($p['changed'] && !$p['different'] && !$p['missing'] && digest([$c,$p])===$input['ticket'],'Preview changed. Review again.');
     check((opt('gh_review')['expires']??0)<time(),'Resolve the existing request in Notifications first.');

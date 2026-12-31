@@ -4,11 +4,15 @@
 
 Use the same isolated CLI database setup below with a clean WordPress core supported by your WooCommerce package. Create a disposable database named after a new base matching `sbt_[a-f0-9]{12}` with suffix `_b`. Run `php tests/integration.php store-init BASE CORE_PATH REPO_PATH`. Copy the trusted WooCommerce plugin into the new system temporary folder `BASE_b/plugins/woocommerce`. Run the same command with `store-install`, then `store`, in separate PHP processes to load the newly installed roles and tables. The test creates synthetic products, customers and orders. Drop that database and remove only its disposable temporary folder when done. No store package is distributed here.
 
+## Production confirmation fixture
+
+Use the disposable database procedure below with a compatible WordPress core. Run `factor-init` instead of `store-init`, place the official Two-Factor plugin in `BASE_b/plugins/two-factor` and run `factor` in a fresh PHP process. The fixture enrolls a throwaway account and checks a fresh confirmation, rejection of reuse and the retry limit. Only use an isolated installation. The plugin ZIP does not include the provider.
+
 ## Automation
 
 The disposable runner exercises GitHub events and mocked notifications on both editions. The full edition also uses simulated GitHub responses for branch switching, production checks and a second administrator. Run with SB_CHECK_WORKFLOWS=1 on a Linux host with Ruby, YAML and Bash to parse both generated workflows and check shell syntax. No deployment scripts are executed.
 
-## Both 5.8.0 ZIPs
+## Both 5.9.0 ZIPs
 
 The backup fixture covers restricted access, scheduled execution without a logged-in user, incremental storage, corruption and wrong-key rejection, selective restore, newer edits, retention and independent snapshots. The ZIP runner extracts the recovery kit and invokes it without WordPress. For a local offsite test with rclone installed, run `python tests/check-offsite.py`. It uses a temporary local remote and no cloud account.
 

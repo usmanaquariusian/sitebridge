@@ -6,7 +6,7 @@ function sb_navigation(){
     return ['overview'=>['Home',['overview']],'export'=>['Export site',['export']],'copy'=>['Import site',['copy']],'backups'=>['Backups',['backups']],
         'changes'=>['Changes',['changes','plugins','database','content','send','waiting','github']],
         'inbox'=>['Notifications',['inbox']],'connections'=>['Settings',['connections','gitsettings','setup']],
-        'checks'=>['Advanced',['checks','log']],'history'=>['Rollback',['history']],'guide'=>['Setup guide',['guide']]];
+        'checks'=>['Advanced',['checks','security','log']],'history'=>['Rollback',['history']],'guide'=>['Setup guide',['guide']]];
 }
 function workspace_nav($tab,$tabs,$badges){
     $groups=sb_navigation();
