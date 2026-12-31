@@ -93,7 +93,7 @@ function copy_export($file,$key){
     $rows=$files=0;
     foreach($tables as $table){
         $id=chr(96).$table.chr(96);
-        $ddl=$wpdb->get_row("SHOW CREATE TABLE $id",ARRAY_N);
+        $ddl=$wpdb->get_row($wpdb->prepare('SHOW CREATE TABLE %i',$table),ARRAY_N);
         check($ddl && copy_schema($table,$ddl[1]),'Cannot read database structure.');
         $stream->put('T',[$table,$ddl[1]]);
         $result=mysqli_query($wpdb->dbh,"SELECT * FROM $id",MYSQLI_USE_RESULT);
@@ -149,8 +149,10 @@ function copy_fresh(){
     check(!wp_using_ext_object_cache() && !opt('trust') && !opt('target') && !opt('gh_app'),'Use a fresh unpaired site with external object caching disabled.');
     $names=copy_tables();
     check(!array_diff($names,$wpdb->tables('all')) && !array_diff(get_option('active_plugins',[]),['sitebridge-deployment-manager/sitebridge-deployment-manager.php']),'Restore requires a clean installation with only SiteBridge active and no additional database tables.');
-    foreach([$wpdb->users=>'ID > 1',$wpdb->posts=>"post_status <> 'auto-draft' AND (ID > 3 OR post_type NOT IN ('post','page') OR post_status NOT IN ('publish','draft'))"] as $table=>$where){
-        $count=$wpdb->get_var("SELECT COUNT(*) FROM $table WHERE $where");
+    foreach([
+        $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE ID > 1',$wpdb->users)),
+        $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i WHERE post_status <> 'auto-draft' AND (ID > 3 OR post_type NOT IN ('post','page') OR post_status NOT IN ('publish','draft'))",$wpdb->posts))
+    ] as $count){
         check($count==='0','This site already contains records. Restore into a fresh installation.');
     }
     check((int)$wpdb->get_var("SELECT COUNT(*) FROM $wpdb->users")===1,'Expected one initial administrator.');
@@ -225,7 +227,7 @@ function copy_write_file($stream,$data,&$created){
 }
 function copy_probe($phase){
     try{probe(site().'/',true);}
-    catch(Notice $e){throw new Notice($phase.' · '.gmdate('H:i:s').' UTC. '.$e->getMessage());}
+    catch(Notice $e){throw new Notice(esc_html($phase.' · '.gmdate('H:i:s').' UTC. '.$e->getMessage()));}
 }
 function copy_import($file,$key,$replace=false){
     global $wpdb;
@@ -234,7 +236,7 @@ function copy_import($file,$key,$replace=false){
     $writing=false;$snapshot=false;$transaction=false;
     $s=new CopyStream($file,$key,false);
     [$type,$h]=$s->next();
-    check($type==='H' && in_array($h['version']??'',[VER,'5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0 or 5.2.1 backup from a different URL with matching WordPress version and table prefix.');
+    check($type==='H' && in_array($h['version']??'',[VER,'5.2.1','5.2.0','5.1.5','5.1.4','5.1.3','5.1.2','5.1.1','5.1.0','5.0.2'],true) && $h['wp']===get_bloginfo('version') && $h['prefix']===$wpdb->prefix && $h['home']!==site(),'Use a 5.0.2, 5.1.0, 5.1.1, 5.1.2, 5.1.3, 5.1.4, 5.1.5, 5.2.0, 5.2.1 or 5.3.0 backup from a different URL with matching WordPress version and table prefix.');
     check(!array_diff($replace?$wpdb->tables('all'):$old,$h['tables']) && count($h['tables'])===count(array_unique($h['tables'])),'Incomplete database manifest.');
     // Homepage requests can rebuild files. Warm up before recording any destination hashes.
     if($batch)copy_probe('Before restore. No site changes applied');
@@ -266,7 +268,7 @@ function copy_import($file,$key,$replace=false){
                 $tmp=$id.'_n'.count($new);
                 $run('CREATE TABLE '.$tmp.' '.copy_schema($table,$schema));
                 $new[$table]=$tmp;
-                $fields=array_column($wpdb->get_results("SHOW COLUMNS FROM $tmp",ARRAY_A),'Field');
+                $fields=array_column($wpdb->get_results($wpdb->prepare('SHOW COLUMNS FROM %i',$tmp),ARRAY_A),'Field');
                 $stmt=$conn->prepare("INSERT INTO $tmp VALUES (".implode(',',array_fill(0,count($fields),'?')).')');
             }elseif($tag==='R'){
                 check($stmt && !$files && array_keys($data)===$fields,'Unexpected row.');
@@ -288,7 +290,7 @@ function copy_import($file,$key,$replace=false){
             $transaction=false;
         }
         check($data===[$rows,$files] && $files>0 && array_keys($new)===$h['tables'],'Incomplete backup.');
-        check((int)$wpdb->get_var('SELECT COUNT(*) FROM '.$new[$wpdb->users])>0,'Missing source users.');
+        check((int)$wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i',$new[$wpdb->users]))>0,'Missing source users.');
         [$forward,$reverse]=replace_queries($id,$old,array_keys($new));
         if($batch){
             check(replace_ready()===$old,'Target table list changed during restore.');
@@ -318,9 +320,9 @@ function copy_import($file,$key,$replace=false){
             purge();
         }
         if($snapshot)$run("DROP TABLE {$id}_files");
-        foreach(array_reverse($created) as $path)if(is_file($path) && !is_link($path))unlink($path);
+        foreach(array_reverse($created) as $path)if(is_file($path) && !is_link($path))wp_delete_file($path);
         foreach($new as $tmp)$run('DROP TABLE '.$tmp);
-        if($swapped && $e instanceof Notice)throw new Notice($e->getMessage().' Previous tables and files restored.');
+        if($swapped && $e instanceof Notice)throw new Notice(esc_html($e->getMessage().' Previous tables and files restored.'));
         throw $e;
     }finally{
         if(is_string($sqlMode) && preg_match('/^[A-Z0-9_,]*$/D',$sqlMode))$run("SET SESSION sql_mode='$sqlMode'");
@@ -358,6 +360,7 @@ function copy_stream_download($file){
     while($remaining>0 && !connection_aborted()){
         $chunk=fread($file,min(524288,$remaining));
         if($chunk===false || $chunk==='')break;
+        // Encrypted attachment. Output must be byte-identical to the authenticated archive.
         echo $chunk;
         $remaining-=strlen($chunk);
         flush();
@@ -383,7 +386,7 @@ function copy_restore($input){
 function copy_part_path($id){
     check(is_string($id) && preg_match('/^[a-f0-9]{48}$/D',$id),'Invalid upload reference.');
     $dir=realpath(sys_get_temp_dir());
-    check($dir && is_writable($dir),'Enable private temporary storage.');
+    check($dir && wp_is_writable($dir),'Enable private temporary storage.');
     foreach([ABSPATH,$_SERVER['DOCUMENT_ROOT']??''] as $root){
         if(!$root || !realpath($root))continue;
         check(!str_starts_with(strtolower(wp_normalize_path($dir).'/'),strtolower(wp_normalize_path(realpath($root)).'/')),'Temporary storage must be outside the webroot.');
@@ -392,7 +395,7 @@ function copy_part_path($id){
 }
 function copy_expire($id){
     $path=copy_part_path($id);
-    if(is_file($path) && !is_link($path))unlink($path);
+    if(is_file($path) && !is_link($path))wp_delete_file($path);
 }
 add_action('sbd_expire_upload',__NAMESPACE__.'\\copy_expire');
 function copy_part($id,$offset,$total,$bytes){
@@ -418,7 +421,7 @@ function copy_part($id,$offset,$total,$bytes){
     $f=fopen($path,$offset?'r+b':'xb');
     check($f!==false,'Cannot open temporary storage.');
     try{
-        if(!$offset)check(chmod($path,0600),'Cannot protect temporary file.');
+        if(!$offset)check(local_permissions($path,0600),'Cannot protect temporary file.');
         check(fseek($f,0,SEEK_END)===0 && ftell($f)===$offset && fwrite($f,$bytes)===$size,'Interrupted upload. Start again.');
     }finally{fclose($f);}
     return $id;

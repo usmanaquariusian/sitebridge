@@ -13,7 +13,7 @@ function replace_ready($undo=false){
     $tables=copy_tables();
     check($wpdb->get_var("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND LEFT(event_object_table,LENGTH('{$wpdb->prefix}'))='{$wpdb->prefix}'")==='0','Remove database triggers through a reviewed migration first.');
     foreach($tables as $t){
-        $ddl=$wpdb->get_row('SHOW CREATE TABLE '.chr(96).$t.chr(96),ARRAY_N);
+        $ddl=$wpdb->get_row($wpdb->prepare('SHOW CREATE TABLE %i',$t),ARRAY_N);
         check($ddl && !preg_match('/\bFOREIGN KEY\b/i',$ddl[1]),'Foreign key constraints require a separate migration.');
     }
     return $tables;
@@ -90,7 +90,7 @@ final class ReplaceFiles {
         $same=false;
         if($new!==$old && $old!==null && $area==='mu' && $size>0 && $size<=4194304
             && preg_match('/\.(php|css|js|html|twig|scss|txt|json)$/i',$name)
-            && !is_writable(dirname($path)) && filesize($path)<=4194304){
+            && !wp_is_writable(dirname($path)) && filesize($path)<=4194304){
             check(fseek($this->stream,$offset)===0,'Cannot read staged source.');
             $source=stream_get_contents($this->stream,$size);
             $target=file_get_contents($path,false,null,0,4194305);
@@ -103,7 +103,7 @@ final class ReplaceFiles {
         }
         $parent=dirname($path);
         while(!file_exists($parent) && $parent!==dirname($parent))$parent=dirname($parent);
-        check(is_dir($parent) && is_writable($parent),'Protected file differs. Deploy it through your code workflow before retrying restore. File '.$area.'/'.$name);
+        check(is_dir($parent) && wp_is_writable($parent),'Protected file differs. Deploy it through your code workflow before retrying restore. File '.$area.'/'.$name);
         $mode=$old===null?0644:(fileperms($path)&0777);
         $this->changes[]=compact('area','name','old','new','offset','size','mode');
     }
@@ -151,9 +151,9 @@ function replace_install($path,$from,$to,$mode,$writer){
     check($out!==false,'Destination is not writable.');
     try{
         try{$writer($out);}finally{fclose($out);}
-        check(replace_hash($tmp)===$to && chmod($tmp,$mode) && replace_hash($path)===$from && rename($tmp,$path),'File replacement failed.');
+        check(replace_hash($tmp)===$to && local_permissions($tmp,$mode) && replace_hash($path)===$from && rename($tmp,$path),'File replacement failed.');
         if(function_exists('opcache_invalidate'))opcache_invalidate($path,true);
-    }finally{if(is_file($tmp))unlink($tmp);}
+    }finally{if(is_file($tmp))wp_delete_file($tmp);}
 }
 function replace_reverse_files($id,$changes){
     global $wpdb;
@@ -167,7 +167,7 @@ function replace_reverse_files($id,$changes){
         $path=replace_path($ch['area'],$ch['name'],$roots);
         if(replace_hash($path)===$ch['old'])continue;
         if($ch['old']===null){
-            check(replace_hash($path)===$ch['new'] && unlink($path),'Cannot remove an imported file.');
+            check(replace_hash($path)===$ch['new'] && wp_delete_file($path),'Cannot remove an imported file.');
             if(function_exists('opcache_invalidate'))opcache_invalidate($path,true);
         }else{
             replace_install($path,$ch['new'],$ch['old'],$ch['mode'],static function($out)use($read,$index){

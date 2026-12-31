@@ -1,5 +1,12 @@
 # Disposable integration check
 
+For 5.3.0, the target phase also includes guide.php. Run both the fresh and populated sequences with the selected PHP binary for MySQL and MariaDB. The tests use the source plugin from this repository. Test the built ZIP separately via Plugins → Upload Plugin and confirm the one-time setup link, saved checklist and selected GitHub scope.
+
+Run python tests/check-receiver.py for portable receiver tests and python tests/check-stream.py for the download test. The former does not run a Linux server or contact a website.
+
+For a directory check, install Plugin Check and activate the packaged SiteBridge build on a disposable single site. Under Tools → Plugin Check choose SiteBridge, select the Plugin Repo category and run it. Repeat with all standard categories. Capture the version, environment, counts and limitations. See [the 5.3.0 results](../docs/testing-5.3.0.md).
+
+
 For the optional WordPress installer test use a new random base and an empty _b database. Copy only wp-admin, wp-includes and wp-settings.php into the local temporary directory named RANDOM_BASE_core. Never symlink these or use a running site as the root. Set SB_TEST_SOFTWARE=1 and invoke target with this disposable core path. The fixture uses a synthetic plugin, simulated WordPress.org metadata and a local ZIP. It verifies source approval, signed release receipt, version checks, install, automatic and manual file recovery. Clear the variable and remove the disposable test files and database afterwards.
 
 Set SB_MIGRATION_ONLY=1 to stop after migration verification. SB_TEST_PORT can select a local database server per invocation. Use the same server for source and its _a database, and the destination server for all _b modes. Never use application databases for fixtures.

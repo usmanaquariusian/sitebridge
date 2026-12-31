@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.2.1 test build, stable version 4.1.0 · Private development**
+**5.3.0 test build, stable version 4.1.0 · Private development**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,12 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.3.0 test build - 2026-12-31
+
+Added guided setup and site-specific GitHub defaults. Existing connections take priority. No automatic pairing, configuration edits or deployment. The Plugins screen offers setup on first activation and a persistent guide link. GitHub registration uses the confirmed role for permission defaults. New installs retain the signed Standard approval step.
+
+WordPress 7.2 integration tests passed on PHP 8.1 through 8.5 with MySQL 8.4 and MariaDB 11.4. The ZIP activation and simulated failure tests are documented in the [test report](docs/testing-5.3.0.md). Plugin Check 2.2.0 directory findings dropped from 109 errors and 102 warnings to 39 errors and 82 warnings after updates to SQL preparation, escaping, filesystem calls and input handling. The build is blocked for public submission. No production rollout. See the [illustrated guide](README.md).
 
 ### 5.2.1 test build - 2026-12-31
 

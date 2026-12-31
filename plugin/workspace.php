@@ -6,7 +6,7 @@ function sb_navigation(){
     return ['overview'=>['Home',['overview']],'export'=>['Export site',['export']],'copy'=>['Import site',['copy']],
         'changes'=>['Changes',['changes','plugins','database','content','send','waiting','github']],
         'inbox'=>['Notifications',['inbox']],'connections'=>['Settings',['connections','gitsettings','setup']],
-        'checks'=>['Advanced',['checks','log']],'history'=>['Rollback',['history']]];
+        'checks'=>['Advanced',['checks','log']],'history'=>['Rollback',['history']],'guide'=>['Setup guide',['guide']]];
 }
 function workspace_nav($tab,$tabs,$badges){
     $groups=sb_navigation();
@@ -40,12 +40,12 @@ function workspace_nav($tab,$tabs,$badges){
     foreach($groups as $key=>[$title,$values]){
         $active=in_array($tab,$values,true);
         if($active)$sub=$values;
-        echo '<a '.($active?'class="active" aria-current="page"':'').' href="'.esc_url(admin_url_for($key)).'">'.esc_html($title).(!empty($badges[$key])?' <em>'.$badges[$key].'</em>':'').'</a>';
+        echo '<a '.($active?'class="active" aria-current="page"':'').' href="'.esc_url(admin_url_for($key)).'">'.esc_html($title).(!empty($badges[$key])?' <em>'.(int)($badges[$key]).'</em>':'').'</a>';
     }
     echo '</nav>';
     if(count($sub??[])>1){
         echo '<nav>';
-        foreach($sub as $key)echo '<a class="'.($tab===$key?'active':'').'" href="'.esc_url(admin_url_for($key)).'">'.esc_html($tabs[$key]).($key!=='changes' && !empty($badges[$key])?' <em>'.$badges[$key].'</em>':'').'</a>';
+        foreach($sub as $key)echo '<a class="'.($tab===$key?'active':'').'" href="'.esc_url(admin_url_for($key)).'">'.esc_html($tabs[$key]).($key!=='changes' && !empty($badges[$key])?' <em>'.(int)($badges[$key]).'</em>':'').'</a>';
         echo '</nav>';
     }
 }
@@ -191,7 +191,7 @@ function copy_page(){
 HTML;
     foreach(['fresh'=>['Fresh installation','For an empty WordPress site.'],'replace'=>['Replace existing website','For a staging site that already has content.']] as $value=>[$title,$hint]){
         $selected=($value==='replace')===$replacing;
-        echo '<a class="sb-choice" id="sb-mode-'.$value.'" '.($selected?'aria-current="page"':'href="'.esc_url(add_query_arg('restore',$value,admin_url_for('copy')).'#restore-method').'"').'><span><b>'.$title.'</b><small>'.$hint.'</small></span></a>';
+        echo '<a class="sb-choice" id="sb-mode-'.esc_attr($value).'" '.($selected?'aria-current="page"':'href="'.esc_url(add_query_arg('restore',$value,admin_url_for('copy')).'#restore-method').'"').'><span><b>'.esc_html($title).'</b><small>'.esc_html($hint).'</small></span></a>';
     }
     echo '</div><div class="sb-restore-body" role="region" aria-labelledby="sb-mode-'.($replacing?'replace':'fresh').'"><div class="sb-target"><span>Destination</span><strong>'.esc_html(site()).'</strong></div>';
     try{
@@ -275,7 +275,12 @@ function manual_form($r){
     else{
         form('manual_pair','gitsettings',digest($r));
         sb_branch_inputs();
-        echo '<p><label>This site is <select name="role">'.(empty(opt('gh_app')['readonly'])?'<option value="local">Local · push to staging</option><option value="staging">Staging · pull and promote</option>':'').'<option value="production">Production · pull approved code</option></select></label></p>
+        echo '<p><label>This site is <select name="role">';
+        foreach(['local'=>'Local · push to staging','staging'=>'Staging · pull and promote','production'=>'Production · pull approved code'] as $role=>$label){
+            if((guide_profile() && guide_profile()['role']!==$role) || (!empty(opt('gh_app')['readonly']) && $role!=='production'))continue;
+            echo '<option value="'.esc_attr($role).'">'.esc_html($label).'</option>';
+        }
+        echo '</select></label></p>
         <p>Connect receivers while their files still match the chosen branch. Use a private repository containing only managed website code under wp-content.</p>
         <label><input type="checkbox" required name="confirm" value="1"> I verified the repository, branch protection and site role. No automatic deployment runs on this branch.</label><br>';
         submit('Connect for manual delivery');

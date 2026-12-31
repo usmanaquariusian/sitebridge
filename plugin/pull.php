@@ -8,6 +8,7 @@ function manual_pair($input){
     $r=gh_discover();
     check(!empty($input['confirm']) && hash_equals(digest($r),$input['ticket']??'') && $r['private'],'Review one private site repository.');
     $role=$input['role']??'';
+    check(!guide_profile() || guide_profile()['role']===$role,'Review the site role in Setup guide.');
     check(empty(opt('gh_app')['readonly']) || $role==='production','This app is read-only. Choose production.');
     check(in_array($role,['local','staging','production'],true),'Choose a site role.');
     check(!opt('pull_journal'),'Resolve pending file recovery before switching.');
@@ -62,12 +63,12 @@ function pull_blob($c,$token,$sha){
     return $bytes;
 }
 function pull_swap($path,$expected,$bytes){
-    check(!is_link($path) && is_file($path) && is_writable(dirname($path)) && hash_file('sha256',$path)===$expected,'A file changed or is not writable. Refresh before pulling.');
+    check(!is_link($path) && is_file($path) && wp_is_writable(dirname($path)) && hash_file('sha256',$path)===$expected,'A file changed or is not writable. Refresh before pulling.');
     $temp=dirname($path).'/.sbd-'.bin2hex(random_bytes(12)).'.php';
     try{
-        check(file_put_contents($temp,$bytes,LOCK_EX)===strlen($bytes) && chmod($temp,fileperms($path)&0777) && hash_file('sha256',$path)===$expected && rename($temp,$path),'Could not replace a file safely.');
+        check(file_put_contents($temp,$bytes,LOCK_EX)===strlen($bytes) && local_permissions($temp,fileperms($path)&0777) && hash_file('sha256',$path)===$expected && rename($temp,$path),'Could not replace a file safely.');
         if(function_exists('opcache_invalidate'))opcache_invalidate($path,true);
-    }finally{if(is_file($temp))unlink($temp);}
+    }finally{if(is_file($temp))wp_delete_file($temp);}
 }
 function pull_reverse($job){
     check($job && $job['before']['site']===site(),'No matching recovery point.');
@@ -109,7 +110,7 @@ function pull_execute($input){
         $bytes=pull_blob($c,$token,$p['files'][$name]);
         check($old!==false && ($size+=max(strlen($old),strlen($bytes)))<=6291456,'Split this release into batches of at most 6 MiB.');
         if(str_ends_with(strtolower($name),'.php')){
-            try{token_get_all($bytes,TOKEN_PARSE);}catch(\ParseError $e){throw new Notice('PHP syntax error in '.$name.' at line '.$e->getLine().'.');}
+            try{token_get_all($bytes,TOKEN_PARSE);}catch(\ParseError $e){throw new Notice(esc_html('PHP syntax error in '.$name.' at line '.$e->getLine().'.'));}
         }
         $data[$name]=$bytes;
         $job['entries'][$name]=['old'=>hash('sha256',$old),'new'=>hash('sha256',$bytes),'backup'=>base64_encode($old)];

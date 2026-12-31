@@ -86,6 +86,7 @@ try{
    require __DIR__.'/delivery.php';
    exit(0);
   }
+  require __DIR__.'/guide.php';
   D\copy_fresh();echo "fresh install ok\n";
   foreach(['overview','export','copy','github','history','connections','changes','setup','gitsettings','content','plugins','database','checks','log','inbox'] as $tab){
    $_GET['tab']=$tab;ob_start();D\screen();$view=ob_get_clean();

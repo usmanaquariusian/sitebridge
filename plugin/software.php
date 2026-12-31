@@ -132,7 +132,7 @@ function sb_offer_cards(){
 }
 function sb_plugin_files($file,$zip=null){
     $slug=dirname($file);$dir=WP_PLUGIN_DIR.'/'.$slug;
-    check(!is_link($dir) && is_dir($dir) && is_writable($dir) && is_file(WP_PLUGIN_DIR.'/'.$file),'Plugin directory unavailable.');
+    check(!is_link($dir) && is_dir($dir) && wp_is_writable($dir) && is_file(WP_PLUGIN_DIR.'/'.$file),'Plugin directory unavailable.');
     $files=[];
     foreach(new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::SELF_FIRST) as $item){
         check(!$item->isLink(),'Linked plugin files require a separate backup.');
@@ -154,10 +154,10 @@ function sb_plugin_backup($file,$v){
     check($zip->open($path,\ZipArchive::CREATE|\ZipArchive::EXCL)===true,'Private backup storage unavailable.');
     try{
         $before=sb_plugin_files($file,$zip);
-        check($zip->close() && chmod($path,0600) && $before===sb_plugin_files($file),'Plugin files changed while backing up.');
+        check($zip->close() && local_permissions($path,0600) && $before===sb_plugin_files($file),'Plugin files changed while backing up.');
     }catch(\Throwable $e){
         unset($zip);
-        if(is_file($path) && !is_link($path))unlink($path);
+        if(is_file($path) && !is_link($path))wp_delete_file($path);
         throw $e;
     }
     $job=['site'=>site(),'file'=>$file,'versions'=>$v,'before'=>$before,'id'=>$id,'sha'=>hash_file('sha256',$path),'date'=>gmdate('Y-m-d H:i')];
@@ -184,7 +184,7 @@ function sb_restore_plugin($job,$automatic=false){
     check(is_plugin_active($file),'Review plugin activation after recovery.');
     forget('plugin_journal');
     if(!$automatic)forget('plugin_backup');
-    if(is_file($path))unlink($path);
+    if(is_file($path))wp_delete_file($path);
     probe(site().'/',true);
 }
 function sb_install_offer($offer){
@@ -234,7 +234,7 @@ function sb_install_offer($offer){
 }
 function copy_expire_zip($job){
     $path=copy_part_path($job['id']).'.zip';
-    if(is_file($path) && !is_link($path) && hash_file('sha256',$path)===$job['sha'])unlink($path);
+    if(is_file($path) && !is_link($path) && hash_file('sha256',$path)===$job['sha'])wp_delete_file($path);
 }
 function sb_software_action($input){
     gh_ready();
@@ -252,7 +252,7 @@ function sb_software_action($input){
         check(($meta->id??'')==='w.org/plugins/'.dirname($file),'Refresh WordPress.org metadata before publishing.');
         $pin=$c?sb_publish_pin($c,$file,$v['new'],$input):[];
         try{send('software',['file'=>$file,'versions'=>$v,'pin'=>$pin]);}
-        catch(\Throwable $e){throw new Notice(($pin?'Git updated. Retry sending the notification. ':'').$e->getMessage());}
+        catch(\Throwable $e){throw new Notice(esc_html(($pin?'Git updated. Retry sending the notification. ':'').$e->getMessage()));}
         return 'Version sent. Open Notifications on the receiving site and choose Pull and update.';
     }
     if($input['do']==='software_undo'){

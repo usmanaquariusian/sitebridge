@@ -20,7 +20,7 @@ function sb_branches($input){
 }
 function sb_branch_inputs($c=[]){
     foreach(['staging'=>'Staging','production'=>'Live'] as $role=>$label)
-        echo '<p><label>'.$label.' branch <input required type="text" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,62}" name="'.$role.'_branch" value="'.esc_attr($c?sb_branch($c,$role):($role==='production'?'main':'staging')).'"></label></p>';
+        echo '<p><label>'.esc_html($label).' branch <input required type="text" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,62}" name="'.esc_attr($role).'_branch" value="'.esc_attr($c?sb_branch($c,$role):($role==='production'?'main':'staging')).'"></label></p>';
 }
 function sb_pair_code($from,$key,$to){
     return strtoupper(substr(digest([$from,$key,$to]),0,10));
@@ -189,6 +189,8 @@ function sb_home($scan,$counts,$pending,$warning){
         $n['github']>0=>['Code differs between sites','Review the GitHub branch before deployment.','github','Review code'],
         $n['database']>0=>['Database differences to review','Check native upgrade markers, settings and schema.','database','Review differences'],
         $content>0=>[$content.' content changes','Select pages and posts for approval.','content','Review content'],
+        guide_new()=>['Welcome to SiteBridge','Choose this site’s role and get a step-by-step checklist for your first deployment.','guide','Start setup'],
+        guide_profile() && !$scan['connected'] && !opt('trust')=>['Continue setup','Review your next connection and verification steps.','guide','Open my checklist'],
         !$scan['connected'] && !opt('trust')=>['Connect your first site','Export a copy or connect a matching destination.','connections','Connect sites'],
         default=>['Deployment overview',$warning?:'Review your connections and check for updates.','changes','View changes']
     };

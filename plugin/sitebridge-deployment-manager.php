@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SiteBridge Deployment Manager
  * Description: Review signed content changes between WordPress sites. Includes Elementor support, private diagnostics and restore points.
- * Version: 5.2.1
+ * Version: 5.3.0
  * Requires at least: 6.5
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
@@ -15,3 +15,21 @@ if (defined('SiteBridge\Deploy\VER')) {
     return;
 }
 require_once __DIR__.'/manager.php';
+
+register_activation_hook(__FILE__,static function(){
+    if(!is_multisite() && get_current_user_id())set_transient('sbd_welcome_'.get_current_user_id(),true,600);
+});
+add_filter('plugin_action_links_'.plugin_basename(__FILE__),static function($links){
+    if(\SiteBridge\Deploy\admin_ok()){
+        $links[]='<a href="'.esc_url(\SiteBridge\Deploy\admin_url_for('guide')).'">'.esc_html__('Setup guide','sitebridge-deployment-manager').'</a>';
+    }
+    return $links;
+});
+add_action('admin_notices',static function(){
+    global $pagenow;
+    $key='sbd_welcome_'.get_current_user_id();
+    if($pagenow==='plugins.php' && \SiteBridge\Deploy\admin_ok() && get_transient($key) && \SiteBridge\Deploy\guide_new()){
+        delete_transient($key);
+        echo '<div class="notice notice-info is-dismissible"><p><a href="'.esc_url(\SiteBridge\Deploy\admin_url_for('guide')).'">'.esc_html__('Start SiteBridge setup','sitebridge-deployment-manager').'</a></p></div>';
+    }
+});

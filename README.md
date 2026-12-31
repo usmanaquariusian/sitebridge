@@ -1,11 +1,126 @@
 # SiteBridge Deployment Manager
 
-Private development repository for the reusable WordPress plugin. This branch contains the **5.2.1 test build**. Version 4.1.0 remains stable. Read the [site copy and pull guide](sitebridgeworkflow.md) before trying the new features. Use disposable sites only. The site running integration tests is managed in a separate repository.
+Move a WordPress site to staging, review changes and approve selected releases. A content editor can send a landing page without copying the store database. A developer can review theme changes through a private GitHub repository.
 
-- [Project status and release history](sitebridge.md)
-- [Setup, deployment and recovery guide](sitebridgeworkflow.md)
-- [WordPress plugin](plugin/) and [standalone readme](plugin/readme.txt)
-- [External Linux recovery kit](recovery/README.txt)
+**5.3.0 test build** · Single-site WordPress · PHP 8.1+ · Use isolated sites with independent backups. [Test results and open directory findings](docs/testing-5.3.0.md) · [Detailed workflow and recovery](sitebridgeworkflow.md) · [Release history](sitebridge.md)
+
+![SiteBridge Home with first-run setup and connection cards](docs/screenshots/overview.png)
+
+## Choose a workflow
+
+| Goal | Start here | What moves |
+|---|---|---|
+| Create a staging copy | [Export and import](#make-a-staging-copy) | Encrypted website archive including users and orders |
+| Edit a landing page | [Standard](#send-one-page) | Selected fields and supported media |
+| Update a WordPress.org plugin | [Software](#update-a-plugin) | A version request that the receiver approves |
+| Review code before deployment | [GitHub](#review-code-with-github) | Supported tracked theme and MU plugin files |
+| Automate code delivery | [Advanced](#automate-code-delivery) | A reviewed workflow and external server receiver |
+| Recover a release | [Rollback](#recover-a-release) | The available recovery point for that operation |
+
+## Install and start
+
+1. Use a single WordPress installation per environment with separate databases. The plugin declares WordPress 6.5 or later. See the test report for the versions actually exercised. Enable OpenSSL, Sodium, zlib and MySQLi. Plugin updates also require ZipArchive and direct file access. Use HTTPS outside localhost and stable WordPress salts.
+2. Obtain the built **sitebridge-deployment-manager-5.3.0.zip** from a trusted build or [build it](#build-and-test). In **Plugins → Add Plugin → Upload Plugin**, install the ZIP and activate. Keep the separate recovery kit off the web root. Remove any duplicate MU edition before activation.
+3. As a trusted administrator, select **Start SiteBridge setup** on Plugins or **SiteBridge → Setup guide**. Confirm the role of this installation. WordPress can report production on an unconfigured host. The guide never edits the host environment.
+4. Choose **Standard** for a first content transfer. Choose **GitHub** for manual code review or **Advanced CI/CD** on an outgoing site with an external server operator. Select **Show my checklist**. Return to the guide after each step and use **Refresh checks**.
+
+![Setup guide with Local, Staging and Production roles and three delivery methods](docs/screenshots/guide.png)
+
+The guide recommends permissions and branches. It does not grant trust, create a repository or change a live site. Existing GitHub connections constrain the choices. A saved incoming trust identifies a previously approved sender. Test the outgoing connection on that sender before deploying.
+
+<details><summary>Example staging checklist</summary>
+
+![Staging tasks for backup, trust, GitHub and verification](docs/screenshots/checklist.png)
+
+</details>
+
+## Make a staging copy
+
+Skip this section when both installations already match. Work during a quiet period and back up the destination independently.
+
+1. On the source open **Export site**. Store the 64-character key separately in a password manager, confirm it is saved, and download the encrypted `.sbc` archive. Keep the tab open until the browser finishes. Test a restore before relying on the copy.
+2. Prepare a private destination with the same WordPress and SiteBridge versions and table prefix. Set the actual host environment to staging, local or development. Disable external object cache and isolate scheduled jobs, email, payments and webhooks. Allow HTTPS loopback checks. Ensure enough disk space and database permissions.
+3. Open **Import site**. Choose fresh for a clean installation with only SiteBridge active. For an occupied test site, choose **Replace existing website**, verify isolation, type the exact destination URL and `REPLACE`. This replaces users, records and files. Never do this over a working store.
+4. Select the archive, enter its key and confirm. Stay on the page. Sign in with the source administrator after the switch. Check URLs, media, permalinks, plugins, forms and checkout with sandbox payment methods. Review credentials copied inside third-party settings before reconnecting integrations.
+
+![Encrypted export and example recovery key placeholder](docs/screenshots/export.png)
+![Import method and archive selection](docs/screenshots/copy.png)
+
+The archive includes prefixed database tables, plugins, themes, MU plugins, languages and uploads. WordPress core, server configuration, SiteBridge credentials and selected cache, hidden and backup files stay separate. Review custom database objects, symlinks and external media storage before migrating. A signed offline content file (`.sbd`) is a different format and is **not encrypted**.
+
+## Pair two sites
+
+1. On local open **Settings → Standard**, enter the staging home URL, for example `https://staging.example.com`, and click **Request connection**. Leave off `/wp-admin`.
+2. Open **Notifications** on staging. Verify the sender address and compare the code with the local screen. Enter the code and approve within 30 minutes. Decline an unfamiliar request.
+3. Refresh Home on local and inspect **Advanced → Environment**. For a later production release, repeat the process from staging to production. Configure the outgoing destination before authorizing an outgoing repository.
+
+![Standard settings and destination URL](docs/screenshots/connections.png)
+
+## Send one page
+
+For example, edit a headline and featured image on a test landing page, save in WordPress or Elementor and open **Changes**.
+
+1. Resolve required code and plugin version differences first. Check **Database** for version markers, selected settings and schema differences. Run each plugin’s native updater where necessary. Never edit its version marker to clear a warning.
+2. Open **Content**, select the page and click **Preview changes**. Check the slug, fields, destination and media. A batch supports up to 20 items and 10 MiB of new media. **All content** includes unchanged records. **Sent** identifies versions awaiting review.
+3. Send for approval. On the receiver open **Notifications**, compare the fields, confirm the destination and click **Back up and apply**. Check the page on desktop and mobile. New posts and pages arrive as drafts. Publish only after review.
+4. Match existing pages by type and slug. Products and Elementor templates must already exist on the receiver. Check references, shortcodes and menu IDs. Standard skips orders, payments, stock, customer accounts and arbitrary database changes.
+
+![Changes separates one plugin update from unchanged content](docs/screenshots/changes.png)
+
+## Update a plugin
+
+Update the plugin on local, then open **Changes → Software**. Confirm the old and new versions and select **Send update for approval** or **Push to staging**. A connected sender can commit the requested version to GitHub. This can start existing workflows. The receiving administrator still approves the installation.
+
+![Sender reviewing a sample plugin release](docs/screenshots/plugins.png)
+
+On staging, open **Notifications**, verify an independent backup, then choose **Pull and update**. The plugin must be active on both sites and WordPress.org must offer that exact update. A newer release or private package may require another review. Use vendor installers for premium plugins. Update SiteBridge itself separately. Check native migrations and repeat the comparison before sending content.
+
+![Receiver approving a sample update](docs/screenshots/inbox.png)
+
+## Review code with GitHub
+
+Use a private repository for the **website**. Put supported tracked files under `wp-content`. Prepare two protected branches from the matching installed files. Avoid committing configuration, secrets, exports and customer data. Choose a single delivery method per destination. Disable competing automatic deployment workflows before using manual pulls.
+
+| Install | GitHub access | Example branch flow |
+|---|---|---|
+| Local | Read/write | Push to `staging` |
+| Staging | Read/write | Pull `staging`, test, promote to `main` |
+| Production | Read only | Pull the approved `main` release |
+
+1. Under **Settings → GitHub**, create a separate private app per site. On GitHub install on **Only select repositories** and select just the website repository. Confirm the role and both branch names on return. Branches must already exist. Connect receivers before changing files.
+2. Edit a tracked stylesheet locally. Open **Changes → GitHub** and inspect the diff before pushing. Staging checks the branch on refresh. Review the incoming commit and pull on staging. Resolve any unexpected edits separately.
+3. Test staging and confirm the reviewed commit still matches. Approve promotion from staging, then review and confirm the production pull on live. Type `production` when prompted. The production app cannot push.
+4. Verify the deployed site. Git pulls cover supported tracked text files in the active theme and top-level MU PHP files. New paths, deletions and binary assets need separate review. Limits are 4 MiB per file and 6 MiB per staging commit. Send content separately through Standard.
+
+![GitHub registration for the selected role](docs/screenshots/gitsettings.png)
+
+## Automate code delivery
+
+Select **Advanced CI/CD** on the sender. Under **Settings → GitHub** choose the outgoing route and enter the actual branch and workflow names. Review the workflow proposal in **Settings → CI/CD**. A server administrator must configure the restricted deployment account, backup directory, file allowlist, HTTPS health check, watchdog and GitHub environment secrets. Follow the [receiver instructions](recovery/README.txt) and [full workflow](sitebridgeworkflow.md) before enabling pushes. Verify the Actions result and the deployed page. A successful Git push alone does not prove the receiver deployed it.
+
+## Recover a release
+
+Open **Rollback** on the installation that performed the change. Stop new writes and check for later edits first.
+
+| Operation | Recovery |
+|---|---|
+| Content | Restore the latest snapshot first. Up to five are kept. Uploaded files remain. |
+| Plugin update | Restore the previous files while the temporary recovery point is available. Database migrations may require a separate compatible backup. |
+| Manual code pull | Restore previous files locally. Revert the branch separately, or the release can appear again. |
+| Git push | A reversal commit can trigger Actions. Verify that the branch has no intervening changes. |
+| Existing-site replacement | If a recovery point is available, verify the address and type `ROLL BACK`. Later changes will be lost. |
+
+If WordPress cannot start, use the host backup or a previously configured independent receiver. A dashboard button cannot run while WordPress is down. Preserve newer live orders before database recovery.
+
+## Troubleshooting and privacy
+
+- **No content changes after a plugin update** — check Software. A dash means comparison is unavailable. Check trust and HTTPS from the sender.
+- **Git updated but notification failed** — verify the existing branch record and retry the same version. An identical record is reused. Reissue expired software requests after 24 hours.
+- **Failed health check** — inspect HTTPS, redirects, firewall rules, PHP logs and loopback access. Use **Advanced → Diagnostics** for temporary logging. Resolve a pending recovery before trying again.
+- **Changing hosts or uninstalling** — disconnect integrations first, revoke the GitHub App on GitHub and protect retained backups. Deactivation retains settings, history and diagnostics. See [data shared with GitHub and paired sites](plugin/readme.txt).
+
+Screenshots use a disposable WordPress installation, example domains and simulated plugin releases. The recovery key is a placeholder. No customer data is shown.
+
 
 ## Build and test
 
