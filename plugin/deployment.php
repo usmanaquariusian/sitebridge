@@ -69,7 +69,10 @@ final class DeploymentRun {
             };
             self::phase(self::$row['state']);
             throw $e;
-        }finally{self::$row=[];}
+        }finally{
+            automation_notify(self::ACTIONS[$action].' · '.self::$row['state']);
+            self::$row=[];
+        }
     }
 }
 function sb_timeline($limit=5){
@@ -230,7 +233,7 @@ function sb_release_preview($scan,$counts,$catalog,$warning){
     if(!empty($branch['incoming']))sb_link('github','Review incoming commit');
     elseif(!empty($branch['count']) || $scan['diff']['code']){
         $c=gh_config();
-        if($clear && $c && $c['stage']==='staging' && !empty($branch['push'])){
+        if($clear && $c && $c['stage']==='staging' && !empty($branch['push']) && automation_may_push($c,$branch['push'])){
             echo '<h3>Push tracked files to '.esc_html(sb_branch($c,'staging')).'</h3><p>'.esc_html($c['name']).' · '.($c['private']?'Private':'Public').' · Workflows may start immediately.</p>';
             foreach($branch['push']['changed'] as $path=>$hash)echo '<p><code>'.esc_html($path).'</code></p>';
             form('gh_push','overview',digest([$c,$branch['push']]));

@@ -42,6 +42,9 @@ def exercise(work, modes, directory):
                 stdout=subprocess.PIPE, timeout=180)
             print(result.stdout.decode(errors='replace'), flush=True)
             result.check_returncode()
+            if mode == 'verify' and not directory and os.getenv('SB_CHECK_WORKFLOWS') == '1':
+                for stage in ('staging', 'production'):
+                    subprocess.run(['ruby', str(ROOT / 'tests/workflow.rb'), str(work / f'generated-{stage}.yml'), stage], check=True)
             if f'Finished {mode}'.encode() not in result.stdout:
                 raise RuntimeError(f'Fixture stopped early during {mode}')
             if directory and mode == 'target' and b'Directory edition delivery guards passed' not in result.stdout:

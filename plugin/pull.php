@@ -16,7 +16,8 @@ function manual_pair($input){
     $r['branches']=sb_branches($input);
     $branch=$role==='production'?'production':'staging';
     $head=gh_tip($r,$token,$branch);
-    [$tree,$files]=gh_index($r,$token,$head);
+    [$tree,$files,$paths]=gh_index($r,$token,$head);
+    automation_manual_guard($paths,$branch);
     check($files && !array_diff_key($files,gh_sources()),'Use a site repository with matching tracked theme or MU files on this site.');
     $c=$r+['role'=>$role,'site'=>site(),'target'=>opt('target',''),'stage'=>$role==='local'?'staging':'production'];
     if($role!=='local'){
@@ -44,7 +45,8 @@ function pull_preview($c,$token){
     $branch=$c['role'];
     check(in_array($branch,['staging','production'],true),'This site is a sender.');
     $head=gh_tip($c,$token,$branch);
-    [, $files]=gh_index($c,$token,$head);
+    [, $files,$paths]=gh_index($c,$token,$head);
+    automation_manual_guard($paths,$branch);
     check(!array_diff_key($files,$c['base']) && !array_diff_key($c['base'],$files),'Managed paths changed. Review additions or deletions separately.');
     $local=pull_local($files);
     $conflicts=array_keys(array_diff_assoc($local,$c['base']));

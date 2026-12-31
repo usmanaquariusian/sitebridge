@@ -34,7 +34,7 @@ jobs:
             if php -r 'mysqli_report(MYSQLI_REPORT_OFF); exit(@mysqli_connect("127.0.0.1","root",getenv("SB_TEST_PASSWORD"),"",getenv("SB_TEST_PORT")) ? 0 : 1);'; then break; fi
             sleep 2
           done
-          python3 tests/check-wordpress.py "$RUNNER_TEMP/core.zip"
+          SB_CHECK_WORKFLOWS=1 python3 tests/check-wordpress.py "$RUNNER_TEMP/core.zip"
   build:
     needs: integration
     if: always()

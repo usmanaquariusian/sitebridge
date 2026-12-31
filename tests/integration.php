@@ -116,6 +116,7 @@ try{
   require __DIR__.'/backups.php';
   require __DIR__.'/sync.php';
   require __DIR__.'/references.php';
+  require __DIR__.'/automation.php';
   foreach(['-1','+2','1e6',[],null,'9223372036854775808','1.5'] as $invalid)
    blocked5(fn()=>D\copy_number($invalid),'Invalid upload position');
   expect5(D\copy_number('0')===0 && D\copy_number('4194304')===4194304,'valid upload numbers');
@@ -350,6 +351,8 @@ try{
     str_ends_with($path,'/git/refs/heads/staging') && $payload['force']===false=>['object'=>['sha'=>$head=$payload['sha']]],
     str_contains($path,'/git/ref/heads/')=>['ref'=>'refs/heads/'.basename($path),'object'=>['sha'=>$head]],
     str_contains($path,'/git/commits/')=>['tree'=>['sha'=>str_repeat('b',40)]],
+    str_ends_with($path,'/git/trees/'.str_repeat('f',40))=>['tree'=>[]],
+    str_contains($path,'/actions/workflows/staging.yml/runs')=>$pre && is_array($pre)?json_decode($pre['body'],true):[],
     str_contains($path,'/git/trees/')=>['tree'=>[['type'=>'blob','mode'=>'100644','path'=>'wp-content/themes/twentytwentyfive/style.css','sha'=>$sha]]],
     str_ends_with($path,'/git/blobs/'.$sha)=>['encoding'=>'base64','content'=>base64_encode($remote)],
     default=>throw new Exception('Unexpected HTTP '.$path)
@@ -370,7 +373,9 @@ try{
  expect5($pin['branch']==='staging' && $pin['commit']===str_repeat('c',40),'plugin version commit');
  blocked5(fn()=>D\sb_branches(['production_branch'=>'staging']),'two different branches');
  $plan=D\workflow_plan($repo,'production','main');
+ if(getenv('SB_CHECK_WORKFLOWS')==='1')file_put_contents(sys_get_temp_dir().'/generated-production.yml',$plan['yaml']);
  expect5(str_contains($plan['yaml'],"branches: ['main']") && $plan['branch']==='main','workflow branch mapping');
+ require __DIR__.'/approval.php';
  file_put_contents($style,$original);
  foreach(['staging','production'] as $role){
   D\forget('manual');
