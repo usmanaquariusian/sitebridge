@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SiteBridge Deployment Manager
  * Description: Review signed content changes between WordPress sites. Includes Elementor support, private diagnostics and restore points.
- * Version: 5.3.1
+ * Version: 5.3.2
  * Requires at least: 6.5
  * Requires PHP: 8.1
  * License: GPL-2.0-or-later
@@ -14,7 +14,19 @@ if (defined('SiteBridge\Deploy\VER')) {
     });
     return;
 }
+if (is_multisite()) {
+    add_action('all_admin_notices',static function(){
+        if (current_user_can('activate_plugins')) echo '<div class="notice notice-error"><p>'.esc_html__('SiteBridge requires single-site WordPress. Deployment is disabled on multisite.', 'sitebridge-deployment-manager').'</p></div>';
+    });
+    return;
+}
 require_once __DIR__.'/manager.php';
+
+add_action('admin_init',static function(){
+    if (function_exists('wp_add_privacy_policy_content')) {
+        wp_add_privacy_policy_content('SiteBridge Deployment Manager', '<p>'.esc_html__('Administrators can transfer selected content and media to paired sites. Encrypted full backups may include personal data such as users, orders and form submissions. Administrators control where copies are stored and when they are removed. Recovery data and diagnostics can remain on the site after deactivation. Optional GitHub connections send site URLs, repository requests and approved code to GitHub.', 'sitebridge-deployment-manager').'</p>');
+    }
+});
 
 register_activation_hook(__FILE__,static function(){
     if(!is_multisite() && get_current_user_id())set_transient('sbd_welcome_'.get_current_user_id(),true,600);

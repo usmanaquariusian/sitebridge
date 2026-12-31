@@ -10,7 +10,7 @@ const META = ['_elementor_data','_elementor_page_settings','_elementor_edit_mode
 const MAX_ITEMS = 20;
 const MAX_BODY = 20 * 1024 * 1024; // Encoded media, content and signed metadata.
 const MAX_MEDIA = 10 * 1024 * 1024;
-const VER = '5.3.1';
+const VER = '5.3.2';
 require_once __DIR__.'/copy.php';
 require_once __DIR__.'/replace.php';
 require_once __DIR__.'/pull.php';
@@ -67,7 +67,9 @@ function event($message,$error=false) {
     $writing=true;
     try {
         $log=opt('log');
-        array_unshift($log,[gmdate('Y-m-d H:i:s'),get_current_user_id(),$message,$error,PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]);
+        // Retire legacy actor IDs while preserving the positional log format.
+        foreach($log as $index=>$entry) $log[$index][1]=null;
+        array_unshift($log,[gmdate('Y-m-d H:i:s'),null,$message,$error,PHP_VERSION,$wpdb->db_version(),get_bloginfo('version')]);
         update_option('sbd_log',array_slice($log,0,100),false);
     } finally { $writing=false; }
 }
@@ -697,7 +699,7 @@ function gh_execute($input){
             $c[$branch.'_workflow']=$workflow;
         }
         save('gh_config',$c);
-        event('Connected GitHub repository '.$r['name'].' · '.$stage);
+        event('Connected GitHub repository for '.$stage);
         return 'Connected to '.$c['name'].' on '.sb_branch($c,$stage).'. Open Changes → GitHub to review code changes.';
     }
     $c=gh_config();
@@ -1827,8 +1829,8 @@ HTML;
         echo '<p>'.esc_html('SiteBridge '.VER.' · PHP '.PHP_VERSION.' · MySQL-compatible server '.$wpdb->db_version().' · WordPress '.get_bloginfo('version').' · Elementor '.(defined('ELEMENTOR_VERSION')?ELEMENTOR_VERSION:'inactive')).'</p>';
         echo '<p>Signing '.(function_exists('sodium_crypto_sign_detached')?'available':'unavailable').' · PHP memory '.esc_html(ini_get('memory_limit')).' · POST limit '.esc_html(ini_get('post_max_size')).'</p>';
         form('debug',$tab);submit(opt('debug',0)>time()?'Disable diagnostics':'Enable diagnostics for one hour');
-        echo '<div class="list"><table class="widefat striped"><thead><tr><th>UTC</th><th>User ID</th><th>Event</th><th>PHP / DB / WP</th></tr></thead><tbody>';
-        foreach(opt('log') as [$when,$user,$msg,$bad,$php,$db,$wp])echo '<tr><td>'.esc_html($when).'</td><td>'.(int)$user.'</td><td>'.esc_html(($bad?'⚠ ':'').$msg).'</td><td>'.esc_html("$php / $db / $wp").'</td></tr>';
+        echo '<div class="list"><table class="widefat striped"><thead><tr><th>UTC</th><th>Event</th><th>PHP / DB / WP</th></tr></thead><tbody>';
+        foreach(opt('log') as [$when,,$msg,$bad,$php,$db,$wp])echo '<tr><td>'.esc_html($when).'</td><td>'.esc_html(($bad?'⚠ ':'').$msg).'</td><td>'.esc_html("$php / $db / $wp").'</td></tr>';
         echo '</tbody></table></div>';
         form('clear',$tab);submit('Clear log',false,false);echo '</section>';
     }

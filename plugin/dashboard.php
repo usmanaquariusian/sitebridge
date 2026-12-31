@@ -31,8 +31,10 @@ function sb_invites(){
 function sb_receive_invite($req){
     try{
         $body=$req->get_body();
+        check(!opt('trust'),'Unavailable');
         check(is_ssl() && !is_multisite() && strlen($body)<2048 && function_exists('sodium_crypto_sign_verify_detached'),'Unavailable');
         $data=json_decode($body,true,6,JSON_THROW_ON_ERROR);
+        check(is_array($data) && is_int($data['time']??null) && is_string($data['key']??null),'Invalid request');
         $from=$data['from']??'';$key=$data['key']??'';$to=$data['to']??'';
         $sig=$req->get_header('x-sitebridge')??'';
         check(is_string($from) && strlen($from)<400 && preg_match('~^https?://[A-Za-z0-9._-]+(?::[0-9]+)?(?:/[A-Za-z0-9._-]+)*$~D',$from)
@@ -42,7 +44,7 @@ function sb_receive_invite($req){
         return lock_call(static function()use($from,$key,$to,$body){
             $requests=sb_invites();
             $id=digest([$from,$key]);
-            check(!opt('trust') && count($requests)<8 && !get_transient('sbd_invite_'.digest($body)),'Unavailable');
+            check(!opt('trust') && !isset($requests[$id]) && count($requests)<8 && !get_transient('sbd_invite_'.digest($body)),'Unavailable');
             set_transient('sbd_invite_'.digest($body),1,400);
             $requests[$id]=compact('from','key','to')+['expires'=>time()+1800];
             save('invites',$requests);

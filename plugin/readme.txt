@@ -3,7 +3,7 @@ Tags: deployment, staging, github, backups
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 5.3.1
+Stable tag: 5.3.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,7 +25,7 @@ Open SiteBridge > Setup guide after activation. Confirm this site’s role and s
 
 
 1. Install the standalone ZIP on each single site with PHP 8.1+, OpenSSL, Sodium, zlib and a MySQL-compatible database with named locks. Keep HTTPS, stable salts and independent backups. Never load two editions simultaneously.
-2. Isolate staging with a matching WordPress version and database prefix. Version 5.3.1 accepts SiteBridge 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1, 5.3.0 and 5.3.1 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
+2. Isolate staging with a matching WordPress version and database prefix. Version 5.3.2 accepts SiteBridge 5.0.2, 5.1.0 through 5.1.5, 5.2.0, 5.2.1, 5.3.0 through 5.3.2 backups. Set WP_ENVIRONMENT_TYPE to staging, disable public access, external object cache, outbound mail, scheduled processing and payments. Fresh requires only SiteBridge active. On a populated staging site, choose Replace existing website after taking an independent backup. Leave loopback health checks available.
 3. Open Export site and save the private key separately from your encrypted backup. Restore only trusted archives on a disposable destination. Sign in with the source administrator afterwards. Check vendor secrets and integrations. Never restore onto a working store.
 4. Use Settings > Standard to request a connection. In Notifications on the HTTPS receiver, verify the sender code and approve. Open Changes > Software for exact WordPress.org plugin releases. See Rollback for recent recovery points.
 5. Optionally authorize a separate GitHub App per site. Pick one private website repository. Connect receivers to matching tracked files on staging and production before editing. Choose read-only registration on live. Push from local, pull on staging, test, promote from staging and pull on live.
@@ -55,11 +55,19 @@ GitHub Privacy: https://docs.github.com/en/site-policy/privacy-policies/github-g
 
 Your chosen WordPress destination receives signed comparison requests containing configuration fingerprints, plugin and version details, content identifiers and field hashes. Approved transfers include selected records and media. These requests use your configured domain. Check its privacy policy before connecting. No central SiteBridge service is used. Deactivating the plugin retains configuration, recovery history and diagnostics. Disconnect integrations before uninstalling.
 
+== Privacy and retention ==
+
+Full backups can contain customer records, password hashes, form submissions and third-party secrets. Limit access, keep keys separate and delete obsolete copies. The last 100 diagnostic events may include filenames and content IDs. Clear old logs in Advanced > Diagnostics. Review stored snapshots and copied data when handling privacy requests. Deleting a record on one site does not remove copies elsewhere. Review the suggested text under Settings > Privacy before publishing your policy.
+
 == Workflow setup ==
 
 For Advanced automation, open Settings > CI/CD to generate a workflow using the existing release branch. The optional review branch requires temporary Workflows write access. Grant it only during setup, approve the installation change and revoke it afterwards. Copying the preview into GitHub avoids granting this permission. Review existing CI triggers before creating any branch. Merging can deploy immediately. Use the separate SiteBridge recovery kit for this SSH workflow or configure your own pipeline. The Download ZIP button downloads a snapshot from GitHub to your browser. It does not update your checkout.
 
 == Changelog ==
+
+= 5.3.2 =
+* Disable deployment on multisite. Reject duplicate pending requests from the same site and signing key.
+* Remove actor IDs from diagnostics and suggest privacy policy text for administrators.
 
 = 5.3.1 =
 * Hardened file transfers, streaming backups and restore validation. Earlier supported archives remain readable.

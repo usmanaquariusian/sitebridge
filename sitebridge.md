@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.3.1 test build, stable version 4.1.0 · Private development**
+**5.3.2 · Main branch review build**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,10 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, automated integration tests across supported PHP and database versions, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.3.2 review build - 2026-12-31
+
+Disable multisite loading, bound duplicate pairing requests and omit administrator IDs from new diagnostics. Add suggested privacy text, contribution and reporting instructions, package checks and a repository license. See [verification](docs/testing-5.3.2.md). No site rollout or directory submission.
 
 ### 5.3.1 test build - 2026-12-31
 
