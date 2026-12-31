@@ -84,9 +84,31 @@ function sb_verify_pin($offer){
     $head=gh_tip($c,$token,$c['role']);
     check(sb_read_pin($c,$token,$head,$offer['file'])[1]===sb_pin_bytes($offer['file'],$offer['versions']['new']),'The version on the branch changed. Request a fresh release.');
 }
+function sb_update_card($scan,$file,$v){
+    $c=gh_config();
+    box(ucfirst(dirname($file)).' · '.$v['old'].' → '.$v['new'],target().' · '. $file);
+    $available=get_site_transient('update_plugins');
+    $item=$available->no_update[$file]??$available->response[$file]??null;
+    if(!sb_valid_offer($file,$v) || ($item->id??'')!=='w.org/plugins/'.dirname($file)){
+        echo '<p>WordPress.org package unavailable or unverified. Check for updates on this site or use the vendor installer.</p>';
+        form('refresh_software','plugins');submit('Check WordPress.org again',false,false);echo '</section>';return;
+    }
+    if(version_compare($scan['there']['core']['SiteBridge'],'5.2.0','<')){
+        echo '<p>Install SiteBridge 5.2 or later on the receiving site to enable approval and pull.</p>';
+        echo '<a class="button" href="'.esc_url(target().'/wp-admin/plugin-install.php?tab=upload').'">Update destination SiteBridge</a></section>';return;
+    }
+    form('software_send','plugins',digest([$file,$v,target(),$c]));
+    echo '<input type="hidden" name="file" value="'.esc_attr($file).'">';
+    if($c){
+        echo '<p>'.esc_html($c['name'].' / '.sb_branch($c,$c['stage'])).' · Commits a version record only. A push can trigger existing workflows. The destination approves installation separately.</p>';
+        if($c['stage']==='production')echo '<p>Type production <input required name="production" pattern="production"></p>';
+    }
+    echo '<p><label><input type="checkbox" name="confirm" value="1" required> Send '.esc_html($v['new'].' to '.target()).' for approval.</label></p>';
+    submit($c?'Push to '.sb_branch($c,$c['stage']):'Send update for approval');
+    echo '</section>';
+}
 function sb_software($scan){
     $offers=sb_offers();
-    $c=gh_config();
     box('Plugin updates','Send a version to the receiving administrator. Pull installs the exact WordPress.org update offered there. Private or premium packages need their vendor installer.');
     if($scan['error'])echo '<p>'.esc_html($scan['error']).'</p>';
     if(!$scan['connected'] && !$offers)echo '<p>Check Notifications for incoming releases or connect a destination in Settings.</p>';
@@ -96,28 +118,7 @@ function sb_software($scan){
     }
     if($offers)sb_link('inbox',count($offers).' incoming · Review and pull',true);
     sb_link('plugins','Refresh');echo '</section>';
-    foreach($scan['updates'] as $file=>$v){
-        box(ucfirst(dirname($file)).' · '.$v['old'].' → '.$v['new'],target().' · '. $file);
-        $available=get_site_transient('update_plugins');
-        $item=$available->no_update[$file]??$available->response[$file]??null;
-        if(!sb_valid_offer($file,$v) || ($item->id??'')!=='w.org/plugins/'.dirname($file)){
-            echo '<p>WordPress.org package unavailable or unverified. Check for updates on this site or use the vendor installer.</p>';
-            form('refresh_software','plugins');submit('Check WordPress.org again',false,false);echo '</section>';continue;
-        }
-        if(version_compare($scan['there']['core']['SiteBridge'],'5.2.0','<')){
-            echo '<p>Install SiteBridge 5.2 or later on the receiving site to enable approval and pull.</p>';
-            echo '<a class="button" href="'.esc_url(target().'/wp-admin/plugin-install.php?tab=upload').'">Update destination SiteBridge</a></section>';continue;
-        }
-        form('software_send','plugins',digest([$file,$v,target(),$c]));
-        echo '<input type="hidden" name="file" value="'.esc_attr($file).'">';
-        if($c){
-            echo '<p>'.esc_html($c['name'].' / '.sb_branch($c,$c['stage'])).' · Commits a version record only. A push can trigger existing workflows. The destination approves installation separately.</p>';
-            if($c['stage']==='production')echo '<p>Type production <input required name="production" pattern="production"></p>';
-        }
-        echo '<p><label><input type="checkbox" name="confirm" value="1" required> Send '.esc_html($v['new'].' to '.target()).' for approval.</label></p>';
-        submit($c?'Push to '.sb_branch($c,$c['stage']):'Send update for approval');
-        echo '</section>';
-    }
+    foreach($scan['updates'] as $file=>$v)sb_update_card($scan,$file,$v);
     foreach(['core'=>'WordPress, themes and SiteBridge','plugins'=>'Other plugin differences'] as $group=>$title){
         $rows=array_diff_key($scan['diff'][$group],$scan['updates']);
         if($group==='plugins')unset($rows['sitebridge-deployment-manager/sitebridge-deployment-manager.php']);
@@ -212,6 +213,7 @@ function sb_install_offer($offer){
     check(empty($update->requires_php) || version_compare(PHP_VERSION,$update->requires_php,'>='),'Update PHP first.');
     check(empty($update->requires) || version_compare(get_bloginfo('version'),$update->requires,'>='),'Update WordPress first.');
     probe(site().'/',true);
+    DeploymentRun::phase('Backup',1);
     $job=sb_plugin_backup($file,$v);
     save('plugin_journal',$job);
     try{
@@ -219,11 +221,13 @@ function sb_install_offer($offer){
             return $url===$package?$reply:new \WP_Error('sbd_version','The reviewed package changed.');
         };
         add_filter('upgrader_pre_download',$guard,PHP_INT_MAX,2);
+        DeploymentRun::phase('Install plugin');
         try{$ok=$upgrader->upgrade($file);}
         finally{remove_filter('upgrader_pre_download',$guard,PHP_INT_MAX);}
         wp_clean_plugins_cache(false);
         if($ok===true && !is_plugin_active($file))activate_plugin($file,'',false,true);
         check($ok===true && (inventory()['plugins'][$file]??'')===$v['new'].' · active','WordPress did not install the expected version.');
+        DeploymentRun::phase('Verification');
         $job['after']=sb_plugin_files($file);
         save('plugin_journal',$job);
         probe(site().'/',true);
@@ -236,7 +240,11 @@ function sb_install_offer($offer){
     }catch(\Throwable $e){
         if(is_file(WP_PLUGIN_DIR.'/'.$file) && sb_plugin_files($file)===$job['before'] && is_plugin_active($file)){
             forget('plugin_journal');copy_expire_zip($job);
-        }else sb_restore_plugin($job,true);
+        }else{
+            DeploymentRun::phase('Recovery');
+            sb_restore_plugin($job,true);
+            DeploymentRun::phase('Recovered');
+        }
         throw $e;
     }
 }
@@ -259,6 +267,7 @@ function sb_software_action($input){
         $meta=$feed->no_update[$file]??$feed->response[$file]??null;
         check(($meta->id??'')==='w.org/plugins/'.dirname($file),'Refresh WordPress.org metadata before publishing.');
         $pin=$c?sb_publish_pin($c,$file,$v['new'],$input):[];
+        DeploymentRun::phase('Notify destination',1);
         try{send('software',['file'=>$file,'versions'=>$v,'pin'=>$pin]);}
         catch(\Throwable $e){throw new Notice(esc_html(($pin?'Git updated. Retry sending the notification. ':'').$e->getMessage()));}
         return 'Version sent. Open Notifications on the receiving site and choose Pull and update.';

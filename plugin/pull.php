@@ -90,6 +90,7 @@ function pull_execute($input){
     check(hash_equals(digest([$c,$p]),$input['ticket']??'') && !$p['conflicts'] && $p['head']!==$c['head'],'Files or branch changed. Refresh the preview.');
     check($c['role']!=='production' || ($input['production']??'')==='production','Type production to approve a live pull.');
     $paths=gh_sources();$data=[];$size=0;
+    DeploymentRun::phase('Backup',count($p['changed']));
     $job=['before'=>$c,'entries'=>[],'head'=>$p['head']];
     foreach($p['changed'] as $name){
         $path=$paths[$name];
@@ -106,7 +107,9 @@ function pull_execute($input){
     check(gh_tip($c,$token,$p['branch'])===$p['head'] && pull_local($p['files'])===$p['local'],'Branch or files changed during review.');
     save('pull_journal',$job);
     try{
+        DeploymentRun::phase('Install code');
         foreach($data as $name=>$bytes)pull_swap($paths[$name],$job['entries'][$name]['old'],$bytes);
+        DeploymentRun::phase('Verification');
         check(pull_local($p['files'])===$p['files'],'Installed code differs from GitHub.');
         purge();
         probe(site().'/');
@@ -115,7 +118,9 @@ function pull_execute($input){
         if($job['entries'])save('pull_backup',$job);
         forget('pull_journal');
     }catch(\Throwable $e){
+        DeploymentRun::phase('Recovery');
         pull_reverse($job);
+        DeploymentRun::phase('Recovered');
         throw $e;
     }
     event('Pulled '.$p['branch'].' '.substr($p['head'],0,10));

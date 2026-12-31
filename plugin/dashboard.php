@@ -107,21 +107,23 @@ function sb_scan(){
         $p=plan($here,$there);
         $updates=upgrades($p);
         unset($updates['sitebridge-deployment-manager/sitebridge-deployment-manager.php']);
+        set_transient('sbd_checked_'.digest([site(),opt('target')]),time(),MONTH_IN_SECONDS);
         $scan=['connected'=>true,'error'=>'']+$p+compact('updates','reply','here','there');
     }catch(\Throwable $e){$scan['error']=$e instanceof Notice?$e->getMessage():'Comparison unavailable. Check Diagnostics.';}
     return $scan;
 }
 function sb_branch_status(){
     $c=manual_config()?:gh_config();
-    if(!$c || !gh_allowed())return [];
+    if(!$c)return opt('gh_config') || opt('manual')?['error'=>'Review GitHub settings before sending code.']:[];
+    if(!gh_allowed())return ['error'=>'GitHub comparison unavailable with current permissions.'];
     try{
         $token=gh_token($c['installation'],$c['repo']);
         if(MANUAL_DELIVERY && isset($c['role']) && $c['role']!=='local'){
             $p=pull_preview($c,$token);
-            return ['incoming'=>$p['head']!==$c['head'],'count'=>count($p['changed']),'branch'=>sb_branch($c,$p['branch'])];
+            return ['incoming'=>$p['head']!==$c['head'],'count'=>count($p['changed']),'conflicts'=>count($p['conflicts']),'branch'=>sb_branch($c,$p['branch'])];
         }
         $p=gh_preview($c,$token);
-        return ['count'=>count($p['changed']),'incoming'=>false];
+        return ['count'=>count($p['changed']),'incoming'=>false,'conflicts'=>count(array_unique(array_merge($p['missing'],$p['different']))),'push'=>$p];
     }catch(\Throwable $e){return ['error'=>'GitHub comparison unavailable. Open Changes → GitHub for details.'];}
 }
 function sb_branch_notice($scan){
@@ -215,8 +217,10 @@ function sb_order($scan,$counts){
     ];
     echo '<h2>Deployment order</h2><ol class="sb-grid sb-order">';
     foreach($steps as $i=>[$label,$tab,$count,$hint]){
-        $unknown=(!$scan['connected'] && !$count) || $count===null || ($tab==='github' && !empty($scan['branch']['error']));
+        $unknown=(!$scan['connected'] && (!$count || $tab==='content')) || $count===null || ($tab==='github' && !empty($scan['branch']['error']));
         $status=$unknown?'Check status':($count?$count.' to review':'No differences');
+        if($tab==='github' && !empty($scan['branch']['conflicts']))$status='Conflict';
+        if(!$unknown && $tab==='content' && !empty($counts['conflicts']))$status='Review conflicts';
         if($tab==='content' && !empty($scan['blocks']))$status='Blocked';
         echo '<li><a href="'.esc_url(admin_url_for($tab)).'"><strong>'.esc_html(($i+1).' · '.$label).'</strong><span>'.esc_html($status).'</span></a><p>'.esc_html($hint).'</p></li>';
     }
@@ -227,21 +231,27 @@ function sb_order($scan,$counts){
     }
     if(!empty($scan['branch']['error']))echo '<p>'.esc_html($scan['branch']['error']).'</p>';
 }
-function sb_home($scan,$counts,$pending,$warning){
+function sb_home($scan,$counts,$pending,$warning,$catalog=[]){
     $n=sb_totals($scan);$updates=count($scan['updates']);$offers=count(sb_offers());
     $content=$counts['changes']??0;
     $code=$n['github']>0;
     [$title,$hint,$to,$button]=match(true){
         (bool)(opt('replace_pending')||opt('pull_journal')||opt('recovery')||opt('plugin_journal'))=>['Recovery needed','Resolve the interrupted deployment first.','history','Open rollback'],
+        !empty($scan['reply']['recovery'])=>['Destination needs recovery','Open Rollback on the receiving site before sending more changes.','checks','Compare environments'],
+        !empty($scan['reply']['pending'])=>['Waiting for destination approval','Review the release in Notifications on the destination.','waiting','View sent content'],
         (bool)sb_invites()=>['New connection request','Verify the sending site before approval.','inbox','View notifications'],
+        !empty($scan['branch']['conflicts'])=>['Code conflict','Review missing paths and local edits before deploying.','github','Review conflicts'],
         !empty($scan['branch']['incoming'])=>['Code ready to pull','Check the latest commit on the receiving branch.','github','Review pull'],
-        $code=>['Code differs between sites','Review the GitHub branch before deployment.','github','Review code'],
+        !empty($scan['branch']['error'])=>['GitHub comparison unavailable','Check repository access before deciding what to deploy.','github','Check GitHub'],
+        $code=>['Code changes to review','Review the GitHub branch before deployment.','github','Review code'],
         $offers>0=>['Plugin update ready','Review the requested version and back up this site before installing.','plugins','Review and pull'],
         $updates>0=>[$updates.' plugin update'.($updates===1?'':'s').' to send',implode(', ',array_map(static fn($file,$v)=>ucfirst(dirname($file)).' '.$v['old'].' → '.$v['new'],array_keys($scan['updates']),array_values($scan['updates']))).' · Update the destination before sending content.','plugins','Review updates'],
         (bool)$scan['error']=>[opt('requested',0)>time()?'Awaiting connection approval':'Destination unavailable',$scan['error'],'connections','Check settings'],
         $pending=>['Content waiting for approval','Review the incoming release.','inbox','View notifications'],
         !empty($scan['blocks'])=>['Content transfer blocked',$scan['blocks'][0],'checks','Review blockers'],
         $n['database']>0=>['Database differences to review','Check native upgrade markers, settings and schema.','database','Review differences'],
+        (bool)$warning=>['Comparison incomplete','Content approval status is unknown. Refresh after checking the connection.','connections','Check connection'],
+        !empty($counts['conflicts'])=>['Content needs review','Check destination edits, pending versions and blocked records.','send','Inspect all content'],
         $content>0=>[$content.' content changes','Select pages and posts for approval.','content','Review content'],
         guide_new()=>['Welcome to SiteBridge','Choose this site’s role and get a step-by-step checklist for your first deployment.','guide','Start setup'],
         guide_profile() && !$scan['connected'] && !opt('trust')=>['Continue setup','Review your next connection and verification steps.','guide','Open my checklist'],
@@ -249,9 +259,12 @@ function sb_home($scan,$counts,$pending,$warning){
         default=>['Deployment overview',$warning?:'Review your connections and check for updates.','changes','View changes']
     };
     echo '<div class="sb-home"><small>DEPLOYMENT OVERVIEW</small><h2>'.esc_html($title).'</h2><p>'.esc_html($hint).'</p>';
-    sb_link($to,$button,true);echo '</div><h2>Connections</h2>';sb_cards($scan);
+    sb_link($to,$button,true);echo '</div>';sb_route($scan);
+    echo '<details><summary>Connections</summary>';sb_cards($scan);echo '</details>';
     sb_branch_notice($scan);
-    sb_order($scan,$counts);
+    sb_order($scan,$warning?[]:$counts);
+    sb_release_preview($scan,$counts,$catalog,$warning);
+    sb_timeline();
     sb_recovery_guide();
 }
 function sb_changes($scan,$counts){
@@ -259,7 +272,7 @@ function sb_changes($scan,$counts){
     echo '<div class="sb-metrics">';
     foreach(['plugins'=>'Software','database'=>'Database','content'=>'Content','github'=>'Code'] as $key=>$title){
         $num=$key==='content'?($counts['changes']??0):$totals[$key];
-        if(!$scan['connected'] && !$num && !($key==='github' && isset($scan['branch']['count'])))$num='—';
+        if(($key==='content' && (!$scan['connected'] || !isset($counts['changes']))) || ($key==='github' && !empty($scan['branch']['error'])) || (!$scan['connected'] && !$num && !($key==='github' && isset($scan['branch']['count']))))$num='—';
         echo '<a href="'.esc_url(admin_url_for($key)).'"><strong>'.esc_html($num).'</strong>'.esc_html($title).' <span>→</span></a>';
     }
     echo '</div><p>Software includes plugin, theme and core differences. Database checks cover version markers, selected settings and schema. Code shows the larger of the managed file differences against the destination and the branch.</p>';

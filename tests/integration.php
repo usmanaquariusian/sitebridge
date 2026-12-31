@@ -120,7 +120,7 @@ try{
   foreach(['overview','export','copy','github','history','connections','changes','setup','gitsettings','content','plugins','database','checks','log','inbox'] as $tab){
    $_GET['tab']=$tab;ob_start();D\screen();$view=ob_get_clean();
    expect5(str_contains($view,'SiteBridge'),'screen '.$tab);
-   if($tab==='overview')expect5(str_contains($view,'Deployment order') && str_contains($view,'Review rollback options'),'home guidance');
+   if($tab==='overview')expect5(str_contains($view,'Deployment path') && str_contains($view,'Release preview') && str_contains($view,'Deployment timeline') && str_contains($view,'Deployment order') && str_contains($view,'Review rollback options'),'home guidance');
    if($tab==='history')expect5(str_contains($view,'No recovery records yet') && str_contains($view,'host backup'),'recovery guidance');
    if($tab==='export')expect5(str_contains($view,'copy_download') && !str_contains($view,'copy_restore'),'export isolation');
    if($tab==='copy')expect5(!str_contains($view,'copy_download') && str_contains($view,'copy_restore'),'import isolation');
@@ -135,6 +135,30 @@ try{
     foreach(['manual_pair','pull_apply','pull_undo'] as $op)blocked5(fn()=>D\operation(['do'=>$op]),'unavailable');
     echo "Directory edition delivery guards passed\n";
   }
+  expect5(!D\opt('timeline'),'empty timeline');
+  $secret='secret-value-must-not-appear';
+  blocked5(fn()=>D\DeploymentRun::execute(['do'=>'apply','confirm'=>1,'ticket'=>$secret]),'expired');
+  $events=D\opt('timeline');$event=end($events);
+  expect5($event['state']==='Failed' && !str_contains(D\json($events),$secret),'failed preflight privacy');
+  ob_start();D\sb_timeline();$view=ob_get_clean();
+  expect5(str_contains($view,'Failed') && !str_contains($view,'Review rollback'),'no stale undo');
+  D\operation(['do'=>'clear']);
+  expect5(!D\opt('timeline'),'clear timeline');
+  for($attempt=0;$attempt<26;$attempt++){
+    try{D\DeploymentRun::execute(['do'=>'restore','confirm'=>1,'ticket'=>'no-history']);}catch(D\Notice $ignored){}
+  }
+  expect5(count(D\opt('timeline'))===25,'timeline retention');
+  D\operation(['do'=>'clear']);
+  $test=['connected'=>true,'error'=>'','updates'=>[],'blocks'=>[],'diff'=>array_fill_keys(['plugins','core','db','schema','settings','code'],[])];
+  D\save('target','https://preview.test');
+  $rows=array_fill(1,25,['group'=>'changes']);
+  ob_start();D\sb_release_preview($test,[],$rows,'');$view=ob_get_clean();
+  expect5(substr_count($view,'name="ids[]"')===20,'preview limit');
+  ob_start();D\sb_release_preview($test,['conflicts'=>1],$rows,'');$view=ob_get_clean();
+  expect5(str_contains($view,'Review conflicts') && !str_contains($view,'Preview content batch'),'conflict pause');
+  ob_start();D\sb_release_preview($test,[],$rows,'unavailable');$view=ob_get_clean();
+  expect5(!str_contains($view,'Preview content batch'),'offline pause');
+  D\forget('target');
   echo "screens ok\n";
  }elseif($mode==='large' && getenv('SB_LARGE_TEST')==='1'){
   $archive=new SplFileObject($path,'rb');
@@ -323,7 +347,7 @@ try{
  file_put_contents($style,$original.'body{margin:0}');
  $c=D\gh_config();
  $p=D\gh_preview($c,'fixture');
- echo D\operation(['do'=>'gh_push','ticket'=>D\digest([$c,$p]),'confirm'=>1])."\n";
+ echo D\DeploymentRun::execute(['do'=>'gh_push','ticket'=>D\digest([$c,$p]),'confirm'=>1])."\n";
  expect5($head===str_repeat('c',40),'manual staging push');
  $head=str_repeat('a',40);
  $pin=D\sb_publish_pin($c,'demo/demo.php','2.0',[]);
@@ -360,13 +384,18 @@ try{
     return $r;
   };
   add_filter('pre_http_request',$fail,20,3);
-  blocked5(fn()=>D\operation($input),'Public page check failed');
+  blocked5(fn()=>D\DeploymentRun::execute($input),'Public page check failed');
+  $events=D\opt('timeline');
+  expect5(str_contains(end($events)['reason'],'health check') && end($events)['state']==='Reverted','failed health recovery recorded');
   remove_filter('pre_http_request',$fail,20);
   expect5(file_get_contents($style)===$original && !D\opt('pull_journal'),'file rollback');
-  echo D\operation($input)."\n";
+  echo D\DeploymentRun::execute($input)."\n";
   expect5(file_get_contents($style)===$remote,'pull');
-  echo D\operation(['do'=>'pull_undo','confirm'=>1,'ticket'=>D\digest(D\opt('pull_backup'))])."\n";
+  $events=D\opt('timeline');$last=end($events);
+  expect5($last['point']===D\digest(D\opt('pull_backup')) && $last['count']===1,'linked recovery point');
+  echo D\DeploymentRun::execute(['do'=>'pull_undo','confirm'=>1,'ticket'=>D\digest(D\opt('pull_backup'))])."\n";
   expect5(file_get_contents($style)===$original,'undo');
+  expect5(!D\DeploymentRun::point('pull_apply'),'no stale pull restore point');
  }
 
  }

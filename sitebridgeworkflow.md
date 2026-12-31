@@ -1,6 +1,26 @@
 # SiteBridge workflow and recovery guide
 
-**5.4.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.5.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## 5.5.0 deployment experience
+
+Home displays the role from the configured repository, saved guide or a local or staging environment hint. If no role can be inferred, choose one in Setup guide. Roles label the expected route. Always verify the actual URLs. Incoming trust proves prior approval only. A successful outgoing inventory check stores the UTC time for this source and destination in a transient for up to 30 days. A missing timestamp means unknown. A third site beyond the paired destination cannot be checked here.
+
+### Choose the next action
+
+1. Resolve any interrupted recovery or pending approval. Review drift, missing paths and local edits. The code count compares managed site files and the GitHub branch separately and displays the larger count. It is not a sum. Untracked files are excluded.
+2. For a clean outgoing staging comparison, confirm the listed tracked files and use **Push to staging**. The server checks the preview again. Use **Changes → GitHub** for production promotion. Verify external Actions separately or review and pull on the receiver.
+3. Home offers the same approval form as Software for one eligible update. Multiple differences need individual review. A request carries a version and optional GitHub pin. The receiving administrator must approve the exact WordPress.org package. Vendor packages require their own installer.
+4. Run native database upgrades on the appropriate site. Compare version markers, schema and supported settings. SiteBridge does not apply arbitrary database patches. Independent backup status is unverified.
+5. **Preview content batch** preselects up to 20 eligible changed records. This only builds a preview. Confirm the destination and media total before sending. Review incoming content in **Notifications**. A blocked lookup, a newer pending revision or a different destination with an unchanged sender pauses the batch shortcut. These checks cannot detect every simultaneous edit. Use individual comparison and review both copies.
+
+### Track changes and recover
+
+The normal admin POST still works without JavaScript. With JavaScript, supported forms submit once and poll a nonce-protected administrator endpoint for their own phase. Very fast runs may finish between polls. If a host cannot serve concurrent requests, check the timeline after completion. A lost response never triggers an automatic retry.
+
+Home lists the five latest operations on this installation. Advanced → Diagnostics lists up to 25. Expand an entry for a local ID, UTC phase times, elapsed seconds, available counts and a suggested next action. A run with no new event for five minutes shows unknown status. Inspect recovery journals and the receiver before retrying. The timeline stores fixed labels, timestamps, counts, random identifiers and hashes. It excludes raw exceptions, payloads and approval tickets. **Clear log and timeline** removes both histories and leaves recovery data intact.
+
+A reversal link opens Rollback for review when the current record matches the operation. Existing permission and freshness checks still apply. File rollback cannot undo a native database migration. Manual Git reversal can trigger a workflow. The timeline covers incremental operations handled by this dashboard. Full-site replacement, offline archives, external deployments and actions on other sites have separate status.
 
 ## 5.4.0 editions, Home and Rollback
 

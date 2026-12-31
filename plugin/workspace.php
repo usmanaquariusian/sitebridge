@@ -14,6 +14,8 @@ function workspace_nav($tab,$tabs,$badges){
     .sbd{max-width:1120px}.sbd .sb-top{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:18px 0}
     .sbd .sb-top strong{font-size:22px;letter-spacing:-.7px}.sbd .sb-top .dashicons{background:#08675e;color:#fff;width:26px;height:26px;line-height:26px;border-radius:8px}
     .sbd nav{gap:4px;background:white;border:1px solid #d8e0e5;padding:6px;border-radius:12px}
+    .sbd .sb-route section,.sbd .sb-preview{overflow-wrap:anywhere;min-width:0}
+    .sbd #sb-progress:not([hidden]){padding:16px;font-weight:600;border-left-color:#006c62}
     .sbd .sb-home{background:linear-gradient(105deg,#102a3d,#075d59);padding:clamp(18px,3vw,36px);color:white;border-radius:16px;margin:20px 0;overflow-wrap:anywhere}
     .sbd .sb-home h2{font-size:clamp(21px,3vw,30px);line-height:1.2;color:white;letter-spacing:-.5px;margin:10px 0}
     .sbd .sb-home p{max-width:640px;color:#d2efeb;font-size:15px}
