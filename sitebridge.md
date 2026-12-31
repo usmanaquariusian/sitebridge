@@ -1,6 +1,6 @@
 # SiteBridge project record
 
-**5.5.0 · Full edition and WordPress.org candidate**
+**5.6.0 · Full edition and WordPress.org candidate**
 
 The reusable plugin lives under [plugin](plugin/). The [Linux recovery kit](recovery/) is a separate package. See the [workflow guide](sitebridgeworkflow.md) and [build instructions](README.md). This repository contains no WordPress installation, site credentials, private plugin update worker or customer database.
 
@@ -11,6 +11,10 @@ The standalone edition handles selected WordPress content and media, environment
 Open work includes migration rehearsal on large sites, simpler hosting setup, merging conflicts, expanding the PHP versions covered in CI, failure rehearsals and WordPress.org review. The ZIP download does not modify local code. Arbitrary database changes, live orders and credentials are outside content synchronization.
 
 ## Release history
+
+### 5.6.0 development build
+
+Added optional scheduled and pre-deployment backups, independently verified incremental restore points, retention and selected text or image recovery. See [verification](docs/testing-5.6.0.md).
 
 ### 5.5.0 development build
 

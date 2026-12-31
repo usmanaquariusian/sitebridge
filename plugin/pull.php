@@ -104,6 +104,7 @@ function pull_execute($input){
         $job['entries'][$name]=['old'=>hash('sha256',$old),'new'=>hash('sha256',$bytes),'backup'=>base64_encode($old)];
     }
     probe(site().'/');
+    backup_before('pull_apply');
     check(gh_tip($c,$token,$p['branch'])===$p['head'] && pull_local($p['files'])===$p['local'],'Branch or files changed during review.');
     save('pull_journal',$job);
     try{

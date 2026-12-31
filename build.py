@@ -10,8 +10,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parent
 PLUGIN = 'sitebridge-deployment-manager'
 PACKAGES = {
-    PLUGIN: ('plugin', [PLUGIN + '.php', 'manager.php', 'copy.php', 'replace.php', 'pull.php', 'workspace.php', 'dashboard.php', 'deployment.php', 'guide.php', 'software.php', 'readme.txt']),
-    'sitebridge-recovery-kit': ('recovery', ['README.txt', 'receiver.py',
+    PLUGIN: ('plugin', [PLUGIN + '.php', 'manager.php', 'copy.php', 'backup-format.php', 'backups.php', 'replace.php', 'pull.php', 'workspace.php', 'dashboard.php', 'deployment.php', 'guide.php', 'software.php', 'readme.txt']),
+    'sitebridge-recovery-kit': ('recovery', ['README.txt', 'receiver.py', 'recover.php', 'offsite.py',
          'config.example.json', 'staging.yml', 'production.yml']),
 }
 
@@ -66,6 +66,8 @@ def build():
         if set(p.name for p in src.iterdir() if p.name != '__pycache__') != set(names):
             raise ValueError(f'Review changed file list for {folder} before packaging')
         files = {name: read(src / name) for name in names}
+        if folder == 'recovery':
+            files['backup-format.php'] = read(ROOT / 'plugin/backup-format.php')
         for name, data in files.items():
             if name.endswith('.php'):
                 subprocess.run([os.getenv('PHP_BIN', 'php'), '-n', '-l'], input=data, check=True)

@@ -101,6 +101,7 @@ try{
    exit(0);
   }
   require __DIR__.'/guide.php';
+  require __DIR__.'/backups.php';
   foreach(['-1','+2','1e6',[],null,'9223372036854775808','1.5'] as $invalid)
    blocked5(fn()=>D\copy_number($invalid),'Invalid upload position');
   expect5(D\copy_number('0')===0 && D\copy_number('4194304')===4194304,'valid upload numbers');

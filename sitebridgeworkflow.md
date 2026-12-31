@@ -1,6 +1,31 @@
 # SiteBridge workflow and recovery guide
 
-**5.5.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+**5.6.0**. Open **SiteBridge** below Settings. See [sitebridge.md](sitebridge.md) for evidence and limitations.
+
+## 5.6.0 backups
+
+**Host setup.** Use a new dedicated folder per installation outside every served directory, application checkout, WordPress tree and content root. Grant only the PHP service account access. Use mode 0700 on Unix and a private ACL on Windows. Confirm the host does not expose the folder through another site or alias. Plan room for the database, file blocks, temporary downloads and an extra point during rotation.
+
+Generate 32 random bytes as lowercase hex, for example with `openssl rand -hex 32`. Keep a separate offline copy. Set the two values through the host environment for PHP and cron. In wp-config.php before WordPress starts, reference them without committing a secret.
+
+```php
+define('SITEBRIDGE_BACKUP_DIR', getenv('SITEBRIDGE_BACKUP_DIR'));
+define('SITEBRIDGE_BACKUP_KEY', getenv('SITEBRIDGE_BACKUP_KEY'));
+```
+
+Use a canonical absolute path. Changing the site URL, path or key breaks the stored binding. Keep the original configuration for recovery. Do not reset it to work around a failure. A lost key makes the points unusable. A server compromise could expose both files and the active key. Keep separate host backups.
+
+**Create and verify.** Open Backups and give a point a short name without customer details. Each run exports a fresh database and reads all eligible files using the same exclusions and size limits as Export site. Keep writes quiet. A scan is not a transactional snapshot across database and files. Budget for a full read and verification, especially on shared hosting.
+
+Each private directory has an encrypted index and independently encrypted file blocks up to 1 MiB. Matching data can share physical storage via hard links. If links are unavailable, the plugin writes new blocks. Each point contains all of its directory entries and survives removal of older points. Never edit blocks in place. Physical damage to a shared block can affect more than one point. Choose **Write all file blocks again** to make a new baseline from a healthy site. Verification checks the authenticated index, each referenced block, lengths, tables and record counts. It cannot establish application compatibility or a successful future restore.
+
+**Schedule and retention.** Scheduling defaults to off. The first job is due in five minutes and subsequent runs use WordPress daily or weekly events. Low traffic can delay WP-Cron. Configure the host scheduler when needed. Deactivation unschedules the event and retains settings and archives. The newest verified point is published before pruning. Retention includes named, automatic and recovery points. A cleanup warning requires a storage review. Interrupted processes can leave incomplete directories. Check for active jobs before manual cleanup. A missing ready marker excludes a point from offsite transfer.
+
+**Deployment checks.** On each receiving site, enable the option to require a local point before applying content, a manual GitHub pull or a supported plugin installation. The same deployment lock serializes these backups with transfers. An unsuccessful required backup prevents that write. Sending, external workflows, full-site imports, manual administrator changes and rollback use their existing safeguards. They are outside this setting. Always keep a separate host recovery plan for those operations.
+
+**Selective recovery.** Expand a point and choose the ID of an existing unlocked regular post or page with the same slug, or an existing JPEG, PNG or WebP path such as `2026/01/photo.jpg` under uploads. Preview expires after ten minutes and is bound to the administrator, point, selected item and reviewed state. Confirming creates a safety point first. The restore checks for newer edits. Only title, excerpt and body are written for text. Elementor layouts, orders, customer data, settings and other metadata remain separate. Only the chosen image bytes change. The archived image must be at most 8 MiB and match the current format. Review thumbnails and caches separately. Test on staging first.
+
+**Complete recovery.** Use the point's download key for its portable .sbc file. Import on another isolated URL with matching WordPress version and database prefix. If WordPress cannot start, see the [offline recovery instructions](recovery/README.txt). The folder is sufficient for the kit even if the original options table is unavailable. Replacing a database can remove the dashboard catalog, settings and schedule. Record the point ID and location externally.
 
 ## 5.5.0 deployment experience
 

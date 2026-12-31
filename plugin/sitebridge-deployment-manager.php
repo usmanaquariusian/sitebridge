@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SiteBridge Deployment Manager
  * Description: Review signed content changes between WordPress sites. Includes Elementor support, private diagnostics and restore points.
- * Version: 5.5.0
+ * Version: 5.6.0
  * Update URI: false
  * Requires at least: 6.5
  * Requires PHP: 8.1
@@ -25,11 +25,17 @@ require_once __DIR__.'/manager.php';
 
 add_action('admin_init',static function(){
     if (function_exists('wp_add_privacy_policy_content')) {
-        wp_add_privacy_policy_content('SiteBridge Deployment Manager', '<p>'.esc_html__('Administrators can transfer selected content and media to paired sites. Encrypted full backups may include personal data such as users, orders and form submissions. Administrators control where copies are stored and when they are removed. Recovery data and diagnostics can remain on the site after deactivation. Optional GitHub connections send site URLs, repository requests and approved code to GitHub.', 'sitebridge-deployment-manager').'</p>');
+        wp_add_privacy_policy_content('SiteBridge Deployment Manager', '<p>'.esc_html__('Administrators can transfer selected content and media to paired sites. Encrypted full backups may include personal data such as users, orders and form submissions. Scheduled restore points may retain this data. Administrators control storage, offsite copies and retention. Recovery data and diagnostics can remain on the site after deactivation. Optional GitHub connections send site URLs, repository requests and approved code to GitHub.', 'sitebridge-deployment-manager').'</p>');
     }
 });
 
+register_deactivation_hook(__FILE__,static function(){
+    wp_clear_scheduled_hook(\SiteBridge\Deploy\BACKUP_HOOK);
+});
 register_activation_hook(__FILE__,static function(){
+    $schedule=\SiteBridge\Deploy\backup_policy()['interval'];
+    if(in_array($schedule,['daily','weekly'],true) && !wp_next_scheduled(\SiteBridge\Deploy\BACKUP_HOOK))
+        wp_schedule_event(time()+300,$schedule,\SiteBridge\Deploy\BACKUP_HOOK);
     if(!is_multisite() && get_current_user_id())set_transient('sbd_welcome_'.get_current_user_id(),true,600);
 });
 add_filter('plugin_action_links_'.plugin_basename(__FILE__),static function($links){
